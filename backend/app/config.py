@@ -23,7 +23,7 @@ def _get_env_list(key: str, default: list[str] | None = None) -> list[str]:
 class Settings:
     ollama_base_url: str = field(default_factory=lambda: _get_env("OLLAMA_BASE_URL", "http://localhost:11434/v1"))
     ollama_api_key: str = field(default_factory=lambda: _get_env("OLLAMA_API_KEY", "ollama"))
-    ollama_model: str = field(default_factory=lambda: _get_env("OLLAMA_MODEL", "glm-5.2:cloud"))
+    ollama_model: str = field(default_factory=lambda: _get_env("OLLAMA_MODEL", "deepseek-v4-flash:0731-cloud"))
 
     whisper_model: str = field(default_factory=lambda: _get_env("WHISPER_MODEL", "tiny"))
     whisper_device: str = field(default_factory=lambda: _get_env("WHISPER_DEVICE", "auto"))
