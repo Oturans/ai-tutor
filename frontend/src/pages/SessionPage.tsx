@@ -1,0 +1,165 @@
+import { useEffect, useRef, useState } from 'react'
+import { useLocation, useNavigate, useParams } from 'react-router-dom'
+import { Chat } from '../components/Chat'
+import { MessageInput } from '../components/MessageInput'
+import { PushToTalkButton } from '../components/PushToTalkButton'
+import { ModeToggle } from '../components/ModeToggle'
+import { SessionTimer } from '../components/SessionTimer'
+import { sendText, sendVoice, getSessionDetail, wrapUp } from '../api/client'
+import type { Message, Mode, Topic } from '../types'
+
+interface LocationState {
+  starter?: string
+  topic?: Topic
+}
+
+const CHARACTER_LABEL: Record<string, string> = {
+  emma: 'Emma',
+  tom: 'Tom',
+  grace: 'Grace',
+}
+
+export function SessionPage() {
+  const { sessionId } = useParams<{ sessionId: string }>()
+  const location = useLocation()
+  const navigate = useNavigate()
+  const locationState = location.state as LocationState | null
+
+  const [messages, setMessages] = useState<Message[]>([])
+  const [mode, setMode] = useState<Mode>(() => (localStorage.getItem('ai-tutor-mode') as Mode) || 'voice')
+  const [isProcessing, setIsProcessing] = useState(false)
+  const [topic, setTopic] = useState<Topic | null>(locationState?.topic ?? null)
+  const [error, setError] = useState<string | null>(null)
+  const [wrapUpTriggered, setWrapUpTriggered] = useState(false)
+  const loadedRef = useRef(false)
+
+  useEffect(() => {
+    localStorage.setItem('ai-tutor-mode', mode)
+  }, [mode])
+
+  useEffect(() => {
+    if (!sessionId || loadedRef.current) return
+    loadedRef.current = true
+
+    if (locationState?.starter) {
+      setMessages([{
+        id: crypto.randomUUID(),
+        role: 'assistant',
+        text: locationState.starter,
+      }])
+      return
+    }
+
+    getSessionDetail(sessionId)
+      .then((data) => {
+        setTopic(data.topic ?? null)
+        const restored: Message[] = data.messages
+          .filter((m) => m.role !== 'system')
+          .map((m) => ({
+            id: crypto.randomUUID(),
+            role: m.role as 'user' | 'assistant',
+            text: m.content,
+          }))
+        setMessages(restored)
+      })
+      .catch(() => setError('Session not found'))
+  }, [sessionId, locationState])
+
+  const addMessage = (msg: Omit<Message, 'id'>) => {
+    setMessages((prev) => [...prev, { ...msg, id: crypto.randomUUID() }])
+  }
+
+  const handleSendText = async (text: string) => {
+    if (!sessionId) return
+    addMessage({ role: 'user', text })
+    setIsProcessing(true)
+    try {
+      const data = await sendText(sessionId, text)
+      addMessage({ role: 'assistant', text: data.reply })
+    } catch (err) {
+      addMessage({ role: 'assistant', text: `Error: ${err instanceof Error ? err.message : 'unknown'}`, error: true })
+    } finally {
+      setIsProcessing(false)
+    }
+  }
+
+  const handleSendVoice = async (blob: Blob) => {
+    if (!sessionId) return
+    setIsProcessing(true)
+    try {
+      const data = await sendVoice(sessionId, blob)
+      if (data.error || (!data.user_transcript && !data.reply_text)) {
+        addMessage({ role: 'assistant', text: data.error ?? 'Could not recognize speech', error: true })
+        return
+      }
+      addMessage({ role: 'user', text: data.user_transcript })
+      addMessage({ role: 'assistant', text: data.reply_text, audioBase64: data.audio_base64 || undefined })
+      if (data.audio_base64) {
+        const audio = new Audio(`data:audio/wav;base64,${data.audio_base64}`)
+        audio.play()
+      }
+    } catch (err) {
+      addMessage({ role: 'assistant', text: `Error: ${err instanceof Error ? err.message : 'unknown'}`, error: true })
+    } finally {
+      setIsProcessing(false)
+    }
+  }
+
+  const handleWrapUp = async () => {
+    if (!sessionId || wrapUpTriggered) return
+    setWrapUpTriggered(true)
+    try {
+      const data = await wrapUp(sessionId)
+      addMessage({ role: 'assistant', text: data.reply })
+    } catch {
+      // silent fail
+    }
+  }
+
+  const handleEnd = () => {
+    navigate('/')
+  }
+
+  if (error) {
+    return (
+      <div className="page">
+        <div className="page__error">{error}</div>
+        <button className="btn" onClick={() => navigate('/')}>На главную</button>
+      </div>
+    )
+  }
+
+  const characterName = topic ? CHARACTER_LABEL[topic.character] : 'Teacher'
+  const topicTitle = topic ? topic.title_ru : ''
+
+  return (
+    <div className="app">
+      <header className="app__header">
+        <div className="app__header-row">
+          <button className="app__back" onClick={() => navigate('/')}>←</button>
+          <div>
+            <h1>{characterName}</h1>
+            <p className="app__subtitle">{topicTitle}</p>
+          </div>
+          <SessionTimer onWrapUp={handleWrapUp} wrapUpTriggered={wrapUpTriggered} />
+        </div>
+      </header>
+
+      <Chat messages={messages} />
+
+      <footer className="app__footer">
+        <div className="app__footer-row">
+          <ModeToggle mode={mode} onChange={setMode} />
+          <button className="btn btn--end" onClick={handleEnd} disabled={isProcessing}>
+            Завершить
+          </button>
+        </div>
+        {mode === 'text' ? (
+          <MessageInput onSend={handleSendText} disabled={isProcessing} />
+        ) : (
+          <PushToTalkButton onRecordComplete={handleSendVoice} disabled={isProcessing} isProcessing={isProcessing} />
+        )}
+      </footer>
+    </div>
+  )
+}

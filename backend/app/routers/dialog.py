@@ -4,15 +4,50 @@ import base64
 import logging
 import time
 
+from dataclasses import asdict
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from app.dialog.manager import DialogManager
+from app.catalog.topics import get_topic
+from app.dialog.manager import DialogManager, SessionNotFoundError
 from app.llm.client import LLMError
-from app.schemas import DialogTextRequest, DialogTextResponse, DialogVoiceResponse
+from app.schemas import (
+    DialogTextRequest,
+    DialogTextResponse,
+    DialogVoiceResponse,
+    StartSessionRequest,
+    StartSessionResponse,
+    TopicSchema,
+    WrapUpResponse,
+)
 
 router = APIRouter()
 logger = logging.getLogger("ai-tutor.dialog")
+
+
+@router.post("/dialog/start", response_model=StartSessionResponse)
+async def dialog_start(req: StartSessionRequest, request: Request) -> StartSessionResponse:
+    topic = get_topic(req.topic_id)
+    if topic is None:
+        return JSONResponse(status_code=404, content={"detail": f"Topic not found: {req.topic_id}"})
+
+    dialog: DialogManager = request.app.state.dialog
+    t0 = time.monotonic()
+    try:
+        session_id, starter = await dialog.start_session(req.topic_id)
+    except LLMError as exc:
+        logger.warning("[start] LLM error: %s", exc)
+        return JSONResponse(status_code=503, content={"detail": str(exc)})
+
+    elapsed = (time.monotonic() - t0) * 1000
+    logger.info("[start] session=%s topic=%s llm=%.0fms starter=%r",
+                session_id[:8], req.topic_id, elapsed, starter[:80])
+
+    return StartSessionResponse(
+        session_id=session_id,
+        starter=starter,
+        topic=TopicSchema(**asdict(topic)),
+    )
 
 
 @router.post("/dialog/message", response_model=DialogTextResponse)
@@ -21,6 +56,8 @@ async def dialog_message(req: DialogTextRequest, request: Request) -> DialogText
     t0 = time.monotonic()
     try:
         reply = await dialog.respond_text(req.session_id, req.text)
+    except SessionNotFoundError:
+        return JSONResponse(status_code=404, content={"detail": "Session not found"})
     except LLMError as exc:
         logger.warning("[text] LLM error: %s", exc)
         return JSONResponse(status_code=503, content={"detail": str(exc)})
@@ -63,6 +100,8 @@ async def dialog_voice(request: Request) -> DialogVoiceResponse:
 
     try:
         reply_text = await dialog.respond_text(session_id, user_transcript)
+    except SessionNotFoundError:
+        return JSONResponse(status_code=404, content={"detail": "Session not found"})
     except LLMError as exc:
         logger.warning("[voice] session=%s LLM error: %s", session_id[:8], exc)
         return JSONResponse(status_code=503, content={"detail": str(exc)})
@@ -96,3 +135,21 @@ async def dialog_voice(request: Request) -> DialogVoiceResponse:
         reply_text=reply_text,
         audio_base64=audio_b64,
     )
+
+
+@router.post("/dialog/wrap-up", response_model=WrapUpResponse)
+async def dialog_wrap_up(request: Request) -> WrapUpResponse:
+    form = await request.form()
+    session_id = form.get("session_id")
+    if not session_id:
+        return JSONResponse(status_code=400, content={"detail": "session_id is required"})
+
+    dialog: DialogManager = request.app.state.dialog
+    try:
+        reply = await dialog.wrap_up(session_id)
+    except SessionNotFoundError:
+        return JSONResponse(status_code=404, content={"detail": "Session not found"})
+    except LLMError as exc:
+        return JSONResponse(status_code=503, content={"detail": str(exc)})
+
+    return WrapUpResponse(session_id=session_id, reply=reply)

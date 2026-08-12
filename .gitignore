@@ -21,4 +21,4 @@ audio_cache/
 
 models/
 silero_models/
-whisper_models/
+whisper_models/data/

@@ -2,35 +2,115 @@ from __future__ import annotations
 
 import asyncio
 import time
+import uuid
 
+from app.catalog.topics import Topic, get_topic
+from app.db.database import get_db_session
+from app.db.models import Message as DBMessage
+from app.db.models import Session as DBSession
 from app.llm.client import OllamaClient
-from app.llm.prompts import emma_system_prompt
+from app.llm.prompts import WRAP_UP_INSTRUCTION, build_system_prompt
 
 
 MAX_HISTORY_MESSAGES = 20
 MAX_SESSIONS = 100
-SESSION_TTL_SEC = 3600  # 1 hour
+SESSION_TTL_SEC = 3600
+
+
+class SessionNotFoundError(Exception):
+    pass
 
 
 class DialogManager:
-    def __init__(self, llm: OllamaClient, topic: str = "My family") -> None:
+    def __init__(self, llm: OllamaClient) -> None:
         self._llm = llm
-        self._topic = topic
         self._sessions: dict[str, list[dict]] = {}
+        self._topics: dict[str, Topic] = {}
         self._last_used: dict[str, float] = {}
         self._locks: dict[str, asyncio.Lock] = {}
 
-    def start_session(self, session_id: str, topic: str | None = None) -> None:
-        effective_topic = topic or self._topic
+    async def start_session(self, topic_id: str) -> tuple[str, str]:
+        topic = get_topic(topic_id)
+        if topic is None:
+            raise SessionNotFoundError(f"Topic not found: {topic_id}")
+
+        session_id = str(uuid.uuid4())
+        system_prompt = build_system_prompt(
+            character=topic.character,
+            mode=topic.mode,
+            topic_en=topic_en_title(topic),
+            target_grammar=topic.target_grammar,
+        )
         self._sessions[session_id] = [
-            {"role": "system", "content": emma_system_prompt(effective_topic)}
+            {"role": "system", "content": system_prompt}
         ]
+        self._topics[session_id] = topic
         self._last_used[session_id] = time.monotonic()
         self._locks[session_id] = asyncio.Lock()
 
+        self._save_session_to_db(session_id, topic)
+
+        starter = await self._llm.chat(
+            self._sessions[session_id] + [{"role": "user", "content": "Hello!"}]
+        )
+        self._sessions[session_id].append({"role": "user", "content": "Hello!"})
+        self._sessions[session_id].append({"role": "assistant", "content": starter})
+        self._save_message_to_db(session_id, "user", "Hello!")
+        self._save_message_to_db(session_id, "assistant", starter)
+
+        return session_id, starter
+
+    def _save_session_to_db(self, session_id: str, topic: Topic) -> None:
+        with get_db_session() as db:
+            db.add(DBSession(
+                id=session_id,
+                topic_id=topic.id,
+                mode=topic.mode,
+                character=topic.character,
+            ))
+            db.commit()
+
+    def _save_message_to_db(self, session_id: str, role: str, content: str) -> None:
+        with get_db_session() as db:
+            db.add(DBMessage(session_id=session_id, role=role, content=content))
+            db.commit()
+
+    def _load_from_db(self, session_id: str) -> bool:
+        with get_db_session() as db:
+            from sqlmodel import select
+
+            session = db.exec(select(DBSession).where(DBSession.id == session_id)).first()
+            if session is None:
+                return False
+
+            topic = get_topic(session.topic_id)
+            if topic is None:
+                return False
+
+            messages = db.exec(
+                select(DBMessage).where(DBMessage.session_id == session_id)
+            ).all()
+
+            system_prompt = build_system_prompt(
+                character=topic.character,
+                mode=topic.mode,
+                topic_en=topic_en_title(topic),
+                target_grammar=topic.target_grammar,
+            )
+            self._sessions[session_id] = [{"role": "system", "content": system_prompt}]
+            self._topics[session_id] = topic
+            self._locks[session_id] = asyncio.Lock()
+            self._last_used[session_id] = time.monotonic()
+
+            for msg in messages:
+                self._sessions[session_id].append({"role": msg.role, "content": msg.content})
+
+            return True
+
     def _ensure_session(self, session_id: str) -> asyncio.Lock:
         if session_id not in self._sessions:
-            self.start_session(session_id)
+            if not self._load_from_db(session_id):
+                raise SessionNotFoundError(f"Session not found: {session_id}")
         self._last_used[session_id] = time.monotonic()
         self._cleanup()
         return self._locks[session_id]
@@ -42,12 +122,14 @@ class DialogManager:
             self._sessions.pop(sid, None)
             self._last_used.pop(sid, None)
             self._locks.pop(sid, None)
+            self._topics.pop(sid, None)
         if len(self._sessions) > MAX_SESSIONS:
             sorted_sids = sorted(self._last_used, key=lambda s: self._last_used[s])
             for sid in sorted_sids[: len(self._sessions) - MAX_SESSIONS]:
                 self._sessions.pop(sid, None)
                 self._last_used.pop(sid, None)
                 self._locks.pop(sid, None)
+                self._topics.pop(sid, None)
 
     def _truncate(self, history: list[dict]) -> list[dict]:
         if len(history) <= MAX_HISTORY_MESSAGES + 1:
@@ -61,6 +143,7 @@ class DialogManager:
         async with lock:
             history = self._sessions[session_id]
             history.append({"role": "user", "content": user_text})
+            self._save_message_to_db(session_id, "user", user_text)
             truncated = self._truncate(history)
             try:
                 reply = await self._llm.chat(truncated)
@@ -68,6 +151,18 @@ class DialogManager:
                 history.pop()
                 raise
             history.append({"role": "assistant", "content": reply})
+            self._save_message_to_db(session_id, "assistant", reply)
+            return reply
+
+    async def wrap_up(self, session_id: str) -> str:
+        lock = self._ensure_session(session_id)
+        async with lock:
+            history = self._sessions[session_id]
+            history.append({"role": "system", "content": WRAP_UP_INSTRUCTION})
+            truncated = self._truncate(history)
+            reply = await self._llm.chat(truncated)
+            history.append({"role": "assistant", "content": reply})
+            self._save_message_to_db(session_id, "assistant", reply)
             return reply
 
     def get_history(self, session_id: str) -> list[dict]:
@@ -75,3 +170,10 @@ class DialogManager:
 
     def has_session(self, session_id: str) -> bool:
         return session_id in self._sessions
+
+    def get_topic(self, session_id: str) -> Topic | None:
+        return self._topics.get(session_id)
+
+
+def topic_en_title(topic: Topic) -> str:
+    return topic.title_en
