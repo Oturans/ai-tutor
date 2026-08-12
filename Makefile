@@ -3,22 +3,32 @@ PYTHON_VER := 3.12
 PYTHON_BIN := /usr/local/opt/python@$(PYTHON_VER)/bin/python$(PYTHON_VER)
 VENV_DIR := backend/.venv
 FRONTEND_DIR := frontend
+BACKEND_PORT := 8000
+FRONTEND_PORT := 5173
+PID_DIR := /tmp/ai-tutor-pids
 
-.PHONY: setup install install-system install-python install-uv install-ffmpeg install-ollama install-ollama-models install-backend install-frontend download-stt-model download-tts-model dev dev-backend dev-frontend test test-all smoke clean help
+.PHONY: setup install install-system install-python install-uv install-ffmpeg install-ollama install-ollama-models install-backend install-frontend download-stt-model download-tts-model dev dev-backend dev-frontend restart restart-backend restart-frontend stop stop-backend stop-frontend status test test-all smoke clean help
 
 help:
 	@echo "AI English Tutor — available targets:"
 	@echo ""
-	@echo "  make setup         — full setup: system deps + Python + models + frontend, then run"
-	@echo "  make install       — install backend + frontend dependencies (assumes system deps ready)"
-	@echo "  make dev           — start both backend and frontend in parallel"
-	@echo "  make dev-backend   — start backend only (http://localhost:8000)"
-	@echo "  make dev-frontend  — start frontend only (http://localhost:5173)"
-	@echo "  make test          — run backend unit tests"
-	@echo "  make smoke         — run smoke test (auto-starts backend on port 8011)"
-	@echo "  make test-all      — unit tests + smoke test"
-	@echo "  make clean         — remove build artifacts"
-	@echo "  make help          — show this help"
+	@echo "  make setup          — full setup: system deps + Python + models + frontend"
+	@echo "  make install        — install backend + frontend dependencies"
+	@echo "  make dev            — start both backend and frontend in foreground"
+	@echo "  make dev-backend    — start backend only (http://localhost:8000)"
+	@echo "  make dev-frontend   — start frontend only (http://localhost:5173)"
+	@echo "  make restart        — restart both backend and frontend (background)"
+	@echo "  make restart-backend  — restart backend only"
+	@echo "  make restart-frontend — restart frontend only"
+	@echo "  make stop           — stop both backend and frontend"
+	@echo "  make stop-backend   — stop backend only"
+	@echo "  make stop-frontend  — stop frontend only"
+	@echo "  make status         — show running processes and port status"
+	@echo "  make test           — run backend unit tests"
+	@echo "  make smoke          — run smoke test (auto-starts backend on port 8011)"
+	@echo "  make test-all       — unit tests + smoke test"
+	@echo "  make clean          — remove build artifacts"
+	@echo "  make help           — show this help"
 
 # ─── Full setup: everything from scratch ───
 setup: install-system install install-ollama-models download-stt-model download-tts-model
@@ -116,17 +126,114 @@ download-tts-model:
 	echo "Pre-downloading Silero TTS v3_en model (~54MB)…"; \
 	cd backend && uv run python -c "import torch; torch.hub.load('snakers4/silero-models:master','silero_tts',language='en',speaker='v3_en',trust_repo=True); print('Silero TTS ready.')"
 
-# ─── Run in development mode ───
+# ─── Run in development mode (foreground, blocking) ───
 dev: dev-backend dev-frontend
 
 dev-backend:
 	@export PATH="$$HOME/.local/bin:$$PATH"; \
-	echo "Starting backend on http://localhost:8000 …"; \
-	cd backend && uv run uvicorn app.main:app --reload --port 8000
+	echo "Starting backend on http://localhost:$(BACKEND_PORT) …"; \
+	cd backend && uv run uvicorn app.main:app --reload --port $(BACKEND_PORT)
 
 dev-frontend:
-	@echo "Starting frontend on http://localhost:5173 …"; \
+	@echo "Starting frontend on http://localhost:$(FRONTEND_PORT) …"; \
 	cd $(FRONTEND_DIR) && npm run dev
+
+# ─── Background start / stop / restart ───
+$(PID_DIR):
+	@mkdir -p $(PID_DIR)
+
+start-backend: stop-backend $(PID_DIR)
+	@export PATH="$$HOME/.local/bin:$$PATH"; \
+	echo "Starting backend (background) on http://localhost:$(BACKEND_PORT) …"; \
+	bash -c 'cd backend && exec uv run uvicorn app.main:app --port $(BACKEND_PORT) > /tmp/ai-tutor-backend.log 2>&1' & \
+	backend_pid=$$!; \
+	echo $$backend_pid > $(PID_DIR)/backend.pid; \
+	sleep 5; \
+	if curl -s http://localhost:$(BACKEND_PORT)/api/health >/dev/null 2>&1; then \
+		echo "  Backend started (PID $$backend_pid)."; \
+	else \
+		echo "  Backend failed to start — check /tmp/ai-tutor-backend.log"; \
+		exit 1; \
+	fi
+
+start-frontend: stop-frontend $(PID_DIR)
+	@bash -c 'cd $(FRONTEND_DIR) && exec npm run dev > /tmp/ai-tutor-frontend.log 2>&1' & \
+	frontend_pid=$$!; \
+	echo $$frontend_pid > $(PID_DIR)/frontend.pid; \
+	sleep 4; \
+	if curl -s http://localhost:$(FRONTEND_PORT)/ >/dev/null 2>&1; then \
+		echo "  Frontend started (PID $$frontend_pid)."; \
+	else \
+		echo "  Frontend failed to start — check /tmp/ai-tutor-frontend.log"; \
+		exit 1; \
+	fi
+
+stop-backend:
+	@port_pid=$$(lsof -ti :$(BACKEND_PORT) 2>/dev/null); \
+	if [ -f $(PID_DIR)/backend.pid ]; then \
+		pid=$$(cat $(PID_DIR)/backend.pid); \
+		kill $$pid 2>/dev/null && echo "Backend stopped (PID $$pid from pidfile)."; \
+		rm -f $(PID_DIR)/backend.pid; \
+	elif [ -n "$$port_pid" ]; then \
+		kill $$port_pid 2>/dev/null && echo "Backend stopped (PID $$port_pid on port $(BACKEND_PORT))."; \
+	else \
+		echo "Backend not running."; \
+	fi; \
+	sleep 1
+
+stop-frontend:
+	@port_pid=$$(lsof -ti :$(FRONTEND_PORT) 2>/dev/null); \
+	if [ -f $(PID_DIR)/frontend.pid ]; then \
+		pid=$$(cat $(PID_DIR)/frontend.pid); \
+		kill $$pid 2>/dev/null && echo "Frontend stopped (PID $$pid from pidfile)."; \
+		rm -f $(PID_DIR)/frontend.pid; \
+	elif [ -n "$$port_pid" ]; then \
+		kill $$port_pid 2>/dev/null && echo "Frontend stopped (PID $$port_pid on port $(FRONTEND_PORT))."; \
+	else \
+		echo "Frontend not running."; \
+	fi; \
+	sleep 1
+
+stop: stop-backend stop-frontend
+	@echo "All services stopped."
+
+restart-backend: stop-backend start-backend
+
+restart-frontend: stop-frontend start-frontend
+
+restart: stop start-backend start-frontend
+	@echo ""
+	@echo "========================================"
+	@echo "  Services restarted!"
+	@echo "  Backend:  http://localhost:$(BACKEND_PORT)"
+	@echo "  Frontend: http://localhost:$(FRONTEND_PORT)"
+	@echo "========================================"
+
+status:
+	@echo "AI English Tutor — status:"
+	@echo ""
+	@echo "Backend (port $(BACKEND_PORT)):"
+	@if curl -s http://localhost:$(BACKEND_PORT)/api/health >/dev/null 2>&1; then \
+		pid=$$(lsof -ti :$(BACKEND_PORT) 2>/dev/null); \
+		echo "  RUNNING (PID $$pid) — health OK"; \
+	else \
+		echo "  NOT RUNNING"; \
+	fi
+	@echo ""
+	@echo "Frontend (port $(FRONTEND_PORT)):"
+	@if curl -s http://localhost:$(FRONTEND_PORT)/ >/dev/null 2>&1; then \
+		pid=$$(lsof -ti :$(FRONTEND_PORT) 2>/dev/null); \
+		echo "  RUNNING (PID $$pid)"; \
+	else \
+		echo "  NOT RUNNING"; \
+	fi
+	@echo ""
+	@echo "Ollama (port 11434):"
+	@if curl -s http://localhost:11434/api/health >/dev/null 2>&1; then \
+		echo "  RUNNING"; \
+	else \
+		echo "  NOT RUNNING — start with: ollama serve"; \
+	fi
 
 # ─── Tests ───
 test:
