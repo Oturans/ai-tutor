@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from fastapi import APIRouter
+from fastapi.responses import JSONResponse
 from sqlmodel import select
 
 from app.catalog.topics import get_topic
@@ -34,7 +35,7 @@ async def get_session_detail(session_id: str) -> SessionDetail:
     with get_db_session() as db:
         session = db.exec(select(DBSession).where(DBSession.id == session_id)).first()
         if session is None:
-            return {"detail": "Session not found"}
+            return JSONResponse(status_code=404, content={"detail": "Session not found"})
 
         messages = db.exec(
             select(DBMessage)

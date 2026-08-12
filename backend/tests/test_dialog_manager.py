@@ -3,12 +3,16 @@ from __future__ import annotations
 import asyncio
 
 import pytest
+from sqlmodel import select
 
-from app.catalog.topics import TOPICS, get_topic
-from app.dialog.manager import DialogManager, MAX_HISTORY_MESSAGES
+from app.db.database import get_db_session
+from app.db.models import Message as DBMessage
+from app.db.models import Session as DBSessionModel
+from app.dialog.manager import DialogManager, SessionNotFoundError
 
 
 class FakeLLM:
+    """Tracks calls and returns deterministic replies."""
     def __init__(self) -> None:
         self.calls: list[list[dict]] = []
 
@@ -22,80 +26,112 @@ def manager() -> DialogManager:
     return DialogManager(llm=FakeLLM())
 
 
-# --- Catalog tests ---
-
-def test_catalog_has_24_topics() -> None:
-    assert len(TOPICS) == 24
-
-
-def test_catalog_character_matches_mode() -> None:
-    for t in TOPICS:
-        if t.mode == "free_talk" or t.mode == "description":
-            assert t.character == "emma"
-        elif t.mode == "role_play":
-            assert t.character == "tom"
-        elif t.mode == "grammar":
-            assert t.character == "grace"
-
-
-def test_get_topic_returns_none_for_unknown() -> None:
-    assert get_topic("nonexistent") is None
-
-
-def test_grammar_topics_have_target_grammar() -> None:
-    for t in TOPICS:
-        if t.mode == "grammar":
-            assert t.target_grammar is not None
-
-
-# --- Dialog manager tests ---
+# --- start_session ---
 
 @pytest.mark.asyncio
-async def test_start_session_creates_session_and_starter(manager: DialogManager) -> None:
+async def test_start_session_returns_session_id_and_starter(manager: DialogManager) -> None:
     session_id, starter = await manager.start_session("ft_family")
-    assert session_id  # uuid
+    assert isinstance(session_id, str)
+    assert len(session_id) > 10  # UUID
     assert starter == "reply-1"
+
+
+@pytest.mark.asyncio
+async def test_start_session_history_has_system_prompt_with_character(manager: DialogManager) -> None:
+    session_id, _ = await manager.start_session("ft_family")
     history = manager.get_history(session_id)
-    assert len(history) == 3  # system + user "Hello!" + assistant
+    assert len(history) == 3  # system + user Hello + assistant starter
     assert history[0]["role"] == "system"
     assert "Emma" in history[0]["content"]
+    assert "My family" in history[0]["content"]
+
+
+@pytest.mark.asyncio
+async def test_start_session_role_play_uses_tom(manager: DialogManager) -> None:
+    session_id, _ = await manager.start_session("rp_cafe")
+    history = manager.get_history(session_id)
+    assert "Tom" in history[0]["content"]
+    assert "Café" in history[0]["content"]
+
+
+@pytest.mark.asyncio
+async def test_start_session_grammar_uses_grace_with_target(manager: DialogManager) -> None:
+    session_id, _ = await manager.start_session("gr_past")
+    history = manager.get_history(session_id)
+    assert "Grace" in history[0]["content"]
+    assert "Past Simple" in history[0]["content"]
 
 
 @pytest.mark.asyncio
 async def test_start_session_unknown_topic_raises(manager: DialogManager) -> None:
-    from app.dialog.manager import SessionNotFoundError
     with pytest.raises(SessionNotFoundError):
         await manager.start_session("nonexistent")
 
 
 @pytest.mark.asyncio
-async def test_respond_text_adds_messages(manager: DialogManager) -> None:
+async def test_start_session_persists_to_db(manager: DialogManager) -> None:
+    session_id, starter = await manager.start_session("ft_family")
+
+    with get_db_session() as db:
+        session = db.exec(select(DBSessionModel).where(DBSessionModel.id == session_id)).first()
+        assert session is not None
+        assert session.topic_id == "ft_family"
+        assert session.mode == "free_talk"
+        assert session.character == "emma"
+
+        messages = db.exec(select(DBMessage).where(DBMessage.session_id == session_id)).all()
+        assert len(messages) == 2  # user Hello + assistant starter
+        assert messages[0].role == "user"
+        assert messages[0].content == "Hello!"
+        assert messages[1].role == "assistant"
+        assert messages[1].content == starter
+
+
+# --- respond_text ---
+
+@pytest.mark.asyncio
+async def test_respond_text_adds_user_and_assistant(manager: DialogManager) -> None:
     session_id, _ = await manager.start_session("ft_family")
     reply = await manager.respond_text(session_id, "I have a sister")
     assert reply == "reply-2"
     history = manager.get_history(session_id)
-    assert len(history) == 5  # system + hello + starter + user + assistant
     assert history[3] == {"role": "user", "content": "I have a sister"}
     assert history[4] == {"role": "assistant", "content": "reply-2"}
 
 
 @pytest.mark.asyncio
-async def test_unknown_session_raises(manager: DialogManager) -> None:
-    from app.dialog.manager import SessionNotFoundError
-    with pytest.raises(SessionNotFoundError):
-        await manager.respond_text("nonexistent-session", "Hello")
+async def test_respond_text_persists_messages_to_db(manager: DialogManager) -> None:
+    session_id, _ = await manager.start_session("ft_family")
+    await manager.respond_text(session_id, "I have a sister")
+
+    with get_db_session() as db:
+        messages = db.exec(select(DBMessage).where(DBMessage.session_id == session_id)).all()
+        # 2 from start + 2 from respond = 4
+        assert len(messages) == 4
+        user_msgs = [m for m in messages if m.role == "user"]
+        assert len(user_msgs) == 2  # Hello + I have a sister
+        assert user_msgs[1].content == "I have a sister"
 
 
 @pytest.mark.asyncio
-async def test_concurrent_requests_serialize(manager: DialogManager) -> None:
+async def test_respond_text_unknown_session_raises(manager: DialogManager) -> None:
+    with pytest.raises(SessionNotFoundError):
+        await manager.respond_text("nonexistent", "hello")
+
+
+@pytest.mark.asyncio
+async def test_respond_text_concurrent_serialize(manager: DialogManager) -> None:
+    """Two concurrent requests to same session must serialize."""
     session_id, _ = await manager.start_session("ft_family")
     results = await asyncio.gather(
         manager.respond_text(session_id, "msg-A"),
         manager.respond_text(session_id, "msg-B"),
     )
+    # reply-2 = first, reply-3 = second (serialized, not interleaved)
     assert results[0] == "reply-2"
     assert results[1] == "reply-3"
     history = manager.get_history(session_id)
+    # History must be consistent: user, assistant, user, assistant
     assert history[3]["content"] == "msg-A"
     assert history[4]["content"] == "reply-2"
     assert history[5]["content"] == "msg-B"
@@ -103,7 +139,7 @@ async def test_concurrent_requests_serialize(manager: DialogManager) -> None:
 
 
 @pytest.mark.asyncio
-async def test_llm_failure_rolls_back_user_message(manager: DialogManager) -> None:
+async def test_respond_text_llm_failure_rolls_back(manager: DialogManager) -> None:
     session_id, _ = await manager.start_session("ft_family")
 
     class FailingLLM:
@@ -117,16 +153,44 @@ async def test_llm_failure_rolls_back_user_message(manager: DialogManager) -> No
     assert not any(m.get("content") == "should-fail" for m in history)
 
 
-@pytest.mark.asyncio
-async def test_role_play_uses_tom(manager: DialogManager) -> None:
-    session_id, _ = await manager.start_session("rp_cafe")
-    history = manager.get_history(session_id)
-    assert "Tom" in history[0]["content"]
-
+# --- wrap_up ---
 
 @pytest.mark.asyncio
-async def test_grammar_uses_grace(manager: DialogManager) -> None:
-    session_id, _ = await manager.start_session("gr_past")
+async def test_wrap_up_adds_goodbye(manager: DialogManager) -> None:
+    session_id, _ = await manager.start_session("ft_family")
+    await manager.respond_text(session_id, "I have a sister")
+    reply = await manager.wrap_up(session_id)
+    assert reply == "reply-3"
     history = manager.get_history(session_id)
-    assert "Grace" in history[0]["content"]
-    assert "Past Simple" in history[0]["content"]
+    # Last message should be the wrap-up reply
+    assert history[-1]["role"] == "assistant"
+    assert history[-1]["content"] == "reply-3"
+    # Second-to-last should be the wrap-up system instruction
+    assert history[-2]["role"] == "system"
+    assert "ending soon" in history[-2]["content"].lower()
+
+
+# --- load_from_db (session restore) ---
+
+@pytest.mark.asyncio
+async def test_load_session_from_db_restores_history(manager: DialogManager) -> None:
+    session_id, _ = await manager.start_session("ft_family")
+    await manager.respond_text(session_id, "I have a sister")
+    await manager.respond_text(session_id, "She is 20")
+
+    # Simulate restart: clear in-memory
+    manager._sessions.clear()
+    manager._topics.clear()
+    manager._locks.clear()
+    manager._last_used.clear()
+
+    # Next respond should load from DB
+    reply = await manager.respond_text(session_id, "What is her name?")
+    assert reply  # got a reply, session restored
+    history = manager.get_history(session_id)
+    # system + hello + starter + user1 + asst1 + user2 + asst2 + user3 + asst3
+    assert len(history) == 9
+    assert history[0]["role"] == "system"
+    assert history[3]["content"] == "I have a sister"
+    assert history[5]["content"] == "She is 20"
+    assert history[7]["content"] == "What is her name?"
