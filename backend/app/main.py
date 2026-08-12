@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 
 os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
@@ -15,6 +16,12 @@ from app.llm.client import OllamaClient
 from app.routers import dialog, health
 from app.stt.transcriber import WhisperTranscriber
 from app.tts.synth import TTSSynthesizer
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    datefmt="%H:%M:%S",
+)
 
 
 @asynccontextmanager
