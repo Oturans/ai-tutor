@@ -1,0 +1,38 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from dotenv import load_dotenv
+import os
+
+
+load_dotenv()
+
+
+def _get_env(key: str, default: str = "") -> str:
+    return os.getenv(key, default)
+
+
+def _get_env_list(key: str, default: list[str] | None = None) -> list[str]:
+    raw = os.getenv(key, "")
+    if not raw:
+        return default or []
+    return [item.strip() for item in raw.split(",") if item.strip()]
+
+
+@dataclass
+class Settings:
+    ollama_base_url: str = field(default_factory=lambda: _get_env("OLLAMA_BASE_URL", "http://localhost:11434/v1"))
+    ollama_api_key: str = field(default_factory=lambda: _get_env("OLLAMA_API_KEY", "ollama"))
+    ollama_model: str = field(default_factory=lambda: _get_env("OLLAMA_MODEL", "gemma3:4b"))
+
+    whisper_model: str = field(default_factory=lambda: _get_env("WHISPER_MODEL", "tiny"))
+    whisper_device: str = field(default_factory=lambda: _get_env("WHISPER_DEVICE", "auto"))
+    whisper_compute_type: str = field(default_factory=lambda: _get_env("WHISPER_COMPUTE_TYPE", "int8"))
+
+    tts_language: str = field(default_factory=lambda: _get_env("TTS_LANGUAGE", "en"))
+    tts_speaker: str = field(default_factory=lambda: _get_env("TTS_SPEAKER", "en_0"))
+
+    cors_origins: list[str] = field(default_factory=lambda: _get_env_list("CORS_ORIGINS", ["http://localhost:5173"]))
+
+
+settings = Settings()

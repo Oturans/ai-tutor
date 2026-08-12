@@ -1,0 +1,52 @@
+from __future__ import annotations
+
+import os
+
+os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
+
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.config import settings
+from app.dialog.manager import DialogManager
+from app.llm.client import OllamaClient
+from app.routers import dialog, health
+from app.stt.transcriber import WhisperTranscriber
+from app.tts.synth import TTSSynthesizer
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    app.state.llm = OllamaClient(
+        base_url=settings.ollama_base_url,
+        api_key=settings.ollama_api_key,
+        model=settings.ollama_model,
+    )
+    app.state.dialog = DialogManager(llm=app.state.llm)
+    app.state.whisper = WhisperTranscriber(
+        model_name=settings.whisper_model,
+        device=settings.whisper_device,
+        compute_type=settings.whisper_compute_type,
+    )
+    app.state.tts = TTSSynthesizer(
+        language=settings.tts_language,
+        speaker=settings.tts_speaker,
+    )
+    yield
+    await app.state.llm.close()
+
+
+app = FastAPI(title="AI English Tutor", lifespan=lifespan)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.include_router(health.router, prefix="/api")
+app.include_router(dialog.router, prefix="/api")
