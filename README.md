@@ -10,7 +10,7 @@
 - [uv](https://docs.astral.sh/uv/) — `curl -LsSf https://astral.sh/uv/install.sh | sh`
 - Node.js 20+
 - ffmpeg — `brew install ffmpeg`
-- Ollama с моделью (по умолчанию `gemma3:4b`) — `ollama pull gemma3:4b`
+- Ollama с cloud-моделью (по умолчанию `glm-5.2:cloud`)
 
 ## Установка
 
@@ -43,7 +43,7 @@ make test
 |------------|--------------|----------|
 | `OLLAMA_BASE_URL` | `http://localhost:11434/v1` | URL Ollama API |
 | `OLLAMA_API_KEY` | `ollama` | API ключ |
-| `OLLAMA_MODEL` | `gemma3:4b` | Модель LLM |
+| `OLLAMA_MODEL` | `glm-5.2:cloud` | Модель LLM |
 | `WHISPER_MODEL` | `tiny` | Модель Whisper для STT |
 | `TTS_SPEAKER` | `en_0` | Голос Silero TTS |
 
