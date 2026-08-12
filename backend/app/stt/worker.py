@@ -33,7 +33,7 @@ def main() -> None:
         samples_np, _ = sf.read(buf)
         samples_np = samples_np.astype(np.float32)
 
-        segments, _ = model.transcribe(samples_np, language="en", beam_size=5)
+        segments, info = model.transcribe(samples_np, beam_size=5)
         text = "".join(segment.text for segment in segments).strip()
         sys.stdout.write(json.dumps({"text": text}))
         sys.stdout.flush()
