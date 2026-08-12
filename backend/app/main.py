@@ -35,6 +35,8 @@ async def lifespan(app: FastAPI):
         speaker=settings.tts_speaker,
     )
     yield
+    await app.state.whisper.stop()
+    await app.state.tts.stop()
     await app.state.llm.close()
 
 

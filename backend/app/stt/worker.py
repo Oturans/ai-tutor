@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""STT worker subprocess — reads webm/wav from stdin, writes transcript to stdout.
+"""Persistent STT worker — loads Whisper once, serves multiple requests.
 
-Protocol:
-  - stdin: raw audio bytes (webm/opus or wav)
-  - stdout: JSON {"text": "recognized text"} or {"error": "message"}
+Protocol (binary over stdin/stdout):
+  Request:  UTF-8 JSON line: {"audio_len": <int>}\n
+            followed by <audio_len> raw audio bytes
+  Response: UTF-8 JSON line: {"text": "..."}\n or {"error": "..."}\n
+  Shutdown: {"cmd": "shutdown"}\n or EOF on stdin
 """
 from __future__ import annotations
 
@@ -16,30 +18,48 @@ os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 
 
 def main() -> None:
-    audio_bytes = sys.stdin.buffer.read()
-    try:
-        from pydub import AudioSegment
-        import soundfile as sf
+    from pydub import AudioSegment
+    import soundfile as sf
+    from faster_whisper import WhisperModel
+    import numpy as np
 
-        from faster_whisper import WhisperModel
-        import numpy as np
+    model = WhisperModel("tiny", device="cpu", compute_type="int8")
+    sys.stderr.write("STT worker ready\n")
+    sys.stderr.flush()
 
-        model = WhisperModel("tiny", device="cpu", compute_type="int8")
-        audio = AudioSegment.from_file(io.BytesIO(audio_bytes))
-        audio = audio.set_frame_rate(16000).set_channels(1)
-        buf = io.BytesIO()
-        audio.export(buf, format="wav")
-        buf.seek(0)
-        samples_np, _ = sf.read(buf)
-        samples_np = samples_np.astype(np.float32)
+    stdin = sys.stdin.buffer
+    stdout = sys.stdout.buffer
 
-        segments, info = model.transcribe(samples_np, language="en", beam_size=5)
-        text = "".join(segment.text for segment in segments).strip()
-        sys.stdout.write(json.dumps({"text": text}))
-        sys.stdout.flush()
-    except Exception as exc:
-        sys.stdout.write(json.dumps({"error": str(exc)}))
-        sys.stdout.flush()
+    while True:
+        line = stdin.readline()
+        if not line:
+            break
+        try:
+            req = json.loads(line.decode())
+            if req.get("cmd") == "shutdown":
+                break
+            audio_len = req.get("audio_len", 0)
+            if audio_len <= 0:
+                stdout.write((json.dumps({"error": "invalid audio_len"}) + "\n").encode())
+                stdout.flush()
+                continue
+
+            audio_bytes = stdin.read(audio_len)
+            audio = AudioSegment.from_file(io.BytesIO(audio_bytes))
+            audio = audio.set_frame_rate(16000).set_channels(1)
+            buf = io.BytesIO()
+            audio.export(buf, format="wav")
+            buf.seek(0)
+            samples_np, _ = sf.read(buf)
+            samples_np = samples_np.astype(np.float32)
+
+            segments, _ = model.transcribe(samples_np, language="en", beam_size=5)
+            text = "".join(segment.text for segment in segments).strip()
+            stdout.write((json.dumps({"text": text}) + "\n").encode())
+            stdout.flush()
+        except Exception as exc:
+            stdout.write((json.dumps({"error": str(exc)}) + "\n").encode())
+            stdout.flush()
 
 
 if __name__ == "__main__":
