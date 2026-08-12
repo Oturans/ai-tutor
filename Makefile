@@ -4,7 +4,7 @@ PYTHON_BIN := /usr/local/opt/python@$(PYTHON_VER)/bin/python$(PYTHON_VER)
 VENV_DIR := backend/.venv
 FRONTEND_DIR := frontend
 
-.PHONY: setup install install-system install-python install-uv install-ffmpeg install-ollama install-ollama-models install-backend install-frontend download-stt-model download-tts-model dev dev-backend dev-frontend test clean help
+.PHONY: setup install install-system install-python install-uv install-ffmpeg install-ollama install-ollama-models install-backend install-frontend download-stt-model download-tts-model dev dev-backend dev-frontend test test-all smoke clean help
 
 help:
 	@echo "AI English Tutor — available targets:"
@@ -15,6 +15,8 @@ help:
 	@echo "  make dev-backend   — start backend only (http://localhost:8000)"
 	@echo "  make dev-frontend  — start frontend only (http://localhost:5173)"
 	@echo "  make test          — run backend unit tests"
+	@echo "  make smoke         — run smoke test (auto-starts backend on port 8011)"
+	@echo "  make test-all      — unit tests + smoke test"
 	@echo "  make clean         — remove build artifacts"
 	@echo "  make help          — show this help"
 
@@ -130,6 +132,12 @@ dev-frontend:
 test:
 	@export PATH="$$HOME/.local/bin:$$PATH"; \
 	cd backend && uv run pytest -v
+
+smoke:
+	@export PATH="$$HOME/.local/bin:$$PATH"; \
+	cd backend && uv run python ../scripts/smoke_test.py
+
+test-all: test smoke
 
 # ─── Cleanup ───
 clean:
