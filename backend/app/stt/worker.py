@@ -19,6 +19,7 @@ def main() -> None:
     audio_bytes = sys.stdin.buffer.read()
     try:
         from pydub import AudioSegment
+        import soundfile as sf
 
         from faster_whisper import WhisperModel
         import numpy as np
@@ -26,10 +27,13 @@ def main() -> None:
         model = WhisperModel("tiny", device="cpu", compute_type="int8")
         audio = AudioSegment.from_file(io.BytesIO(audio_bytes))
         audio = audio.set_frame_rate(16000).set_channels(1)
-        samples = audio.get_array_of_samples()
-        samples_np = np.frombuffer(samples, dtype=np.int16).astype(np.float32) / 32768.0
+        buf = io.BytesIO()
+        audio.export(buf, format="wav")
+        buf.seek(0)
+        samples_np, _ = sf.read(buf)
+        samples_np = samples_np.astype(np.float32)
 
-        segments, _ = model.transcribe(samples_np, language="en")
+        segments, _ = model.transcribe(samples_np, language="en", beam_size=5)
         text = "".join(segment.text for segment in segments).strip()
         sys.stdout.write(json.dumps({"text": text}))
         sys.stdout.flush()
