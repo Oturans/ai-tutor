@@ -126,3 +126,112 @@ Whisper и Silero). Сейчас воркеры запускаются лени�
 **Эффект:** Лучшее распознавание нестандартного произношения.
 
 **Сложность:** тривиальная (1 строка + замер)
+
+---
+
+## Баги из code review (отложенные)
+
+### TODO-7: BUG-2 — _truncate не очищает память истории
+
+**Приоритет:** низкий
+**Сложность:** низкая
+
+**Проблема:** `_truncate` создаёт новый список для промпта LLM, но
+оригинальная `_sessions[session_id]` продолжает расти. После 100 реплик
+в памяти хранятся все 100, хотя в LLM уходит только 20.
+
+**Фикс:** обрезать саму `_sessions[session_id]` в `respond_text` после
+append, не только промпт.
+
+---
+
+### TODO-8: BUG-5 — useRecorder нет cleanup при unmount
+
+**Приоритет:** средний
+**Сложность:** тривиальная
+
+**Проблема:** `frontend/src/hooks/useRecorder.ts` — если компонент
+размонтируется во время записи, stream не останавливается.
+`getTracks().stop()` вызывается только в `stop()`, не в useEffect
+cleanup. Микрофон остаётся активным.
+
+**Фикс:** добавить `useEffect` cleanup:
+```typescript
+useEffect(() => {
+  return () => {
+    streamRef.current?.getTracks().forEach(t => t.stop())
+  }
+}, [])
+```
+
+---
+
+### TODO-9: BUG-6 — PushToTalkButton disabled всегда false
+
+**Приоритет:** низкий
+**Сложность:** тривиальная
+
+**Проблема:** `frontend/src/App.tsx:83` — `disabled={false}` хардкод.
+Prop `disabled` не используется, реальная блокировка через
+`isProcessing` в `handleDown`. Запутывает.
+
+**Фикс:** `disabled={isProcessing}` или убрать prop `disabled` вообще.
+
+---
+
+### TODO-10: RISK-1 — Воркер упал, ошибка не логируется
+
+**Приоритет:** средний
+**Сложность:** низкая
+
+**Проблема:** `transcriber.py:48-51` и `synth.py:48-50` — если воркер
+падает, ошибка ловится, `self._proc = None`, возвращается пустая
+строка. Пользователь видит "Could not recognize speech" или ответ
+без аудио, но в логах нет причины. Worker может упасть из-за OOM,
+segfault, кривого аудио.
+
+**Фикс:** логировать ошибку через `logger.warning` перед возвратом
+пустой строки. В transcriber и synth.
+
+---
+
+### TODO-11: RISK-2 — Нет health-check воркера перед записью
+
+**Приоритет:** средний
+**Сложность:** низкая
+
+**Проблема:** `transcriber.py:46-58` — после `_ensure_worker` проверяется
+только `returncode is None` при создании. Если воркер умер между
+запросами, `proc.stdin.write` получит BrokenPipeError, но `readline()`
+будет ждать 60 сек таймаута.
+
+**Фикс:** проверять `proc.returncode is None` перед `write`, и если
+процесс мёртв — пересоздать (`self._proc = None; _ensure_worker()`).
+
+---
+
+### TODO-12: RISK-3 — Нет лимита размера загружаемого аудио
+
+**Приоритет:** низкий
+**Сложность:** тривиальная
+
+**Проблема:** `backend/app/routers/dialog.py:43` —
+`audio_bytes = await audio_file.read()` читает весь файл в память без
+лимита. Можно отправить 1GB файл → OOM.
+
+**Фикс:** проверка `content-length` или `len(audio_bytes) > MAX_AUDIO_SIZE`
+(напр. 10MB) → 413 Request Entity Too Large.
+
+---
+
+### TODO-13: RISK-4 — BrokenPipeError не ловится при write
+
+**Приоритет:** низкий
+**Сложность:** тривиальная
+
+**Проблема:** `transcriber.py:57-58` и `synth.py:55-56` —
+`proc.stdin.write` + `drain` не обёрнуты в try/except. Если воркер
+умер, будет `BrokenPipeError` который не ловится в
+`except (asyncio.TimeoutError, json.JSONDecodeError, UnicodeDecodeError)`.
+
+**Фикс:** добавить `BrokenPipeError` и `ConnectionResetError` в except.
