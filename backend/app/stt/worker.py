@@ -18,12 +18,20 @@ os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 
 
 def main() -> None:
+    import argparse
+
     from pydub import AudioSegment
     import soundfile as sf
     from faster_whisper import WhisperModel
     import numpy as np
 
-    model = WhisperModel("tiny", device="cpu", compute_type="int8")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--model", default="tiny")
+    parser.add_argument("--device", default="cpu")
+    parser.add_argument("--compute-type", default="int8")
+    args = parser.parse_args()
+
+    model = WhisperModel(args.model, device=args.device, compute_type=args.compute_type)
     sys.stderr.write("STT worker ready\n")
     sys.stderr.flush()
 

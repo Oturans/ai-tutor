@@ -20,13 +20,20 @@ os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 
 
 def main() -> None:
+    import argparse
+
     import torch
     import numpy as np
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--language", default="en")
+    parser.add_argument("--speaker", default="en_0")
+    args = parser.parse_args()
 
     model, _ = torch.hub.load(
         "snakers4/silero-models:master",
         "silero_tts",
-        language="en",
+        language=args.language,
         speaker="v3_en",
         trust_repo=True,
     )

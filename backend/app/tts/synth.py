@@ -23,6 +23,8 @@ class TTSSynthesizer:
         self._proc = await asyncio.create_subprocess_exec(
             sys.executable,
             str(WORKER_PATH),
+            "--language", self._language,
+            "--speaker", self._speaker,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,

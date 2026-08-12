@@ -24,6 +24,9 @@ class WhisperTranscriber:
         self._proc = await asyncio.create_subprocess_exec(
             sys.executable,
             str(WORKER_PATH),
+            "--model", self._model_name,
+            "--device", self._device,
+            "--compute-type", self._compute_type,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,

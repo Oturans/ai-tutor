@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import time
+
 from app.llm.client import OllamaClient
 from app.llm.prompts import emma_system_prompt
 
 
 MAX_HISTORY_MESSAGES = 20
+MAX_SESSIONS = 100
+SESSION_TTL_SEC = 3600  # 1 hour
 
 
 class DialogManager:
@@ -12,17 +16,33 @@ class DialogManager:
         self._llm = llm
         self._topic = topic
         self._sessions: dict[str, list[dict]] = {}
+        self._last_used: dict[str, float] = {}
 
     def start_session(self, session_id: str, topic: str | None = None) -> None:
         effective_topic = topic or self._topic
         self._sessions[session_id] = [
             {"role": "system", "content": emma_system_prompt(effective_topic)}
         ]
+        self._last_used[session_id] = time.monotonic()
 
     def _ensure_session(self, session_id: str) -> list[dict]:
         if session_id not in self._sessions:
             self.start_session(session_id)
+        self._last_used[session_id] = time.monotonic()
+        self._cleanup()
         return self._sessions[session_id]
+
+    def _cleanup(self) -> None:
+        now = time.monotonic()
+        expired = [sid for sid, ts in self._last_used.items() if now - ts > SESSION_TTL_SEC]
+        for sid in expired:
+            self._sessions.pop(sid, None)
+            self._last_used.pop(sid, None)
+        if len(self._sessions) > MAX_SESSIONS:
+            sorted_sids = sorted(self._last_used, key=lambda s: self._last_used[s])
+            for sid in sorted_sids[: len(self._sessions) - MAX_SESSIONS]:
+                self._sessions.pop(sid, None)
+                self._last_used.pop(sid, None)
 
     def _truncate(self, history: list[dict]) -> list[dict]:
         if len(history) <= MAX_HISTORY_MESSAGES + 1:
