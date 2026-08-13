@@ -4,7 +4,7 @@
 
 | # | Замечание | Файл | Почему это долг | Статус |
 |---|---|---|---|---|
-| 1 | `datetime.utcnow()` всё ещё используется в моделях и `end_session` | `backend/app/db/models.py`, `backend/app/dialog/manager.py` | Устаревший API, вызывает `DeprecationWarning`. Переход на `timezone.utc` требует Alembic-миграции, чтобы не ломать существующие naive-записи и расчёт `duration_sec`. | 🔴 |
+| 1 | `datetime.utcnow()` всё ещё используется в моделях и `end_session` | `backend/app/db/models.py`, `backend/app/dialog/manager.py` | Устаревший API, вызывает `DeprecationWarning`. Переход на `timezone.utc` требует Alembic-миграции, чтобы не ломать существующие naive-записи и расчёт `duration_sec`. | ✅ |
 | 2 | Ручной парсинг `radar_json` дублируется в `sessions.py` и `stats.py` | `backend/app/routers/sessions.py`, `backend/app/routers/stats.py` | Логика повторяется. Стоит вынести `_parse_radar` в shared utility или computed field. | 🟡 |
 | 3 | `session_id` в `StartSessionRequest` может конфликтовать с существующим PK | `backend/app/schemas.py`, `backend/app/dialog/manager.py` | Клиент задаёт ID. Нет проверки уникальности перед использованием. | 🟡 |
 | 4 | Отсутствие frontend-тестов для новых компонентов и страниц | `frontend/src/components/*`, `frontend/src/pages/*` | В проекте нет vitest/testing-library, новые экраны не покрыты тестами. | 🔴 |

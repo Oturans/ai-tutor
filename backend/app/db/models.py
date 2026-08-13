@@ -10,15 +10,6 @@ def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def ensure_aware(dt: datetime | None) -> datetime | None:
-    """SQLite strips tzinfo on read; reattach UTC so arithmetic stays consistent."""
-    if dt is None:
-        return None
-    if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt
-
-
 class UTCDateTime(TypeDecorator):
     """DateTime column that always returns timezone-aware values.
 
