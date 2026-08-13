@@ -33,6 +33,7 @@ async def lifespan(app: FastAPI):
         base_url=settings.ollama_base_url,
         api_key=settings.ollama_api_key,
         model=settings.ollama_model,
+        timeout=settings.llm_timeout,
     )
     app.state.dialog = DialogManager(llm=app.state.llm)
     app.state.evaluator = Evaluator(llm=app.state.llm)

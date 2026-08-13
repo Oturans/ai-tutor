@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import sys
 from pathlib import Path
 
 WORKER_PATH = Path(__file__).parent / "worker.py"
+logger = logging.getLogger("ai-tutor.tts")
 
 
 class TTSSynthesizer:
@@ -47,20 +49,39 @@ class TTSSynthesizer:
         async with self._lock:
             try:
                 proc = await self._ensure_worker()
-            except Exception:
+            except Exception as exc:
+                logger.warning("[tts] worker start failed: %s", exc)
                 self._proc = None
                 return b""
+
+            # Health-check: if worker died between requests, recreate.
+            if proc.returncode is not None:
+                logger.warning("[tts] worker dead (rc=%s), restarting", proc.returncode)
+                self._proc = None
+                try:
+                    proc = await self._ensure_worker()
+                except Exception as exc:
+                    logger.warning("[tts] worker restart failed: %s", exc)
+                    self._proc = None
+                    return b""
+
             assert proc.stdin is not None
             assert proc.stdout is not None
 
             req_line = (json.dumps({"text": text, "speaker": self._speaker}) + "\n").encode()
-            proc.stdin.write(req_line)
-            await proc.stdin.drain()
+            try:
+                proc.stdin.write(req_line)
+                await proc.stdin.drain()
+            except (BrokenPipeError, ConnectionResetError) as exc:
+                logger.warning("[tts] worker pipe broken on write: %s", exc)
+                self._proc = None
+                return b""
 
             try:
                 resp_line = await asyncio.wait_for(proc.stdout.readline(), timeout=60.0)
                 data = json.loads(resp_line.decode())
                 if "error" in data:
+                    logger.warning("[tts] worker returned error: %s", data["error"])
                     return b""
 
                 audio_len = data.get("audio_len", 0)
@@ -68,7 +89,8 @@ class TTSSynthesizer:
                     return b""
                 wav_bytes = await asyncio.wait_for(proc.stdout.readexactly(audio_len), timeout=60.0)
                 return wav_bytes
-            except (asyncio.TimeoutError, json.JSONDecodeError, UnicodeDecodeError, asyncio.IncompleteReadError):
+            except (asyncio.TimeoutError, json.JSONDecodeError, UnicodeDecodeError, asyncio.IncompleteReadError) as exc:
+                logger.warning("[tts] worker response failed: %s", exc)
                 self._proc = None
                 return b""
 

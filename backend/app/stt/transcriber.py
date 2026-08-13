@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import sys
 from pathlib import Path
 
 WORKER_PATH = Path(__file__).parent / "worker.py"
+logger = logging.getLogger("ai-tutor.stt")
 
 
 class WhisperTranscriber:
@@ -49,24 +51,44 @@ class WhisperTranscriber:
         async with self._lock:
             try:
                 proc = await self._ensure_worker()
-            except Exception:
+            except Exception as exc:
+                logger.warning("[stt] worker start failed: %s", exc)
                 self._proc = None
                 return ""
+
+            # Health-check: if worker died between requests, recreate.
+            if proc.returncode is not None:
+                logger.warning("[stt] worker dead (rc=%s), restarting", proc.returncode)
+                self._proc = None
+                try:
+                    proc = await self._ensure_worker()
+                except Exception as exc:
+                    logger.warning("[stt] worker restart failed: %s", exc)
+                    self._proc = None
+                    return ""
+
             assert proc.stdin is not None
             assert proc.stdout is not None
 
             req_line = (json.dumps({"audio_len": len(audio_bytes)}) + "\n").encode()
-            proc.stdin.write(req_line)
-            proc.stdin.write(audio_bytes)
-            await proc.stdin.drain()
+            try:
+                proc.stdin.write(req_line)
+                proc.stdin.write(audio_bytes)
+                await proc.stdin.drain()
+            except (BrokenPipeError, ConnectionResetError) as exc:
+                logger.warning("[stt] worker pipe broken on write: %s", exc)
+                self._proc = None
+                return ""
 
             try:
                 resp_line = await asyncio.wait_for(proc.stdout.readline(), timeout=60.0)
                 data = json.loads(resp_line.decode())
                 if "error" in data:
+                    logger.warning("[stt] worker returned error: %s", data["error"])
                     return ""
                 return data.get("text", "")
-            except (asyncio.TimeoutError, json.JSONDecodeError, UnicodeDecodeError):
+            except (asyncio.TimeoutError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+                logger.warning("[stt] worker response failed: %s", exc)
                 self._proc = None
                 return ""
 
