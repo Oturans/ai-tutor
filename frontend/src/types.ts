@@ -1,9 +1,12 @@
+export type ProcessingStage = 'idle' | 'listening' | 'recognizing' | 'thinking' | 'speaking'
+
 export interface Message {
   id: string
   role: 'user' | 'assistant'
   text: string
   audioBase64?: string
   error?: boolean
+  wrapUp?: boolean
 }
 
 export type Mode = 'text' | 'voice'

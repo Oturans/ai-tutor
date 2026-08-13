@@ -20,7 +20,7 @@ export function Chat({ messages }: ChatProps) {
   return (
     <div className="chat">
       {messages.map((msg) => (
-        <div key={msg.id} className={`message message--${msg.role} ${msg.error ? 'message--error' : ''}`}>
+        <div key={msg.id} className={`message message--${msg.role} ${msg.error ? 'message--error' : ''} ${msg.wrapUp ? 'message--wrap-up' : ''}`}>
           <div className="message__text">{msg.text}</div>
           {msg.audioBase64 && (
             <button className="message__play" onClick={() => playAudio(msg.audioBase64!)}>

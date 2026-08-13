@@ -6,7 +6,7 @@ import { PushToTalkButton } from '../components/PushToTalkButton'
 import { ModeToggle } from '../components/ModeToggle'
 import { SessionTimer } from '../components/SessionTimer'
 import { sendText, sendVoice, getSessionDetail, wrapUp, endSession } from '../api/client'
-import type { EvaluationResult, Message, MessageSchema, Mode, Topic } from '../types'
+import type { EvaluationResult, Message, MessageSchema, Mode, ProcessingStage, Topic } from '../types'
 
 interface LocationState {
   starter?: string
@@ -28,6 +28,7 @@ export function SessionPage() {
   const [messages, setMessages] = useState<Message[]>([])
   const [mode, setMode] = useState<Mode>(() => (localStorage.getItem('ai-tutor-mode') as Mode) || 'voice')
   const [isProcessing, setIsProcessing] = useState(false)
+  const [processingStage, setProcessingStage] = useState<ProcessingStage>('idle')
   const [topic, setTopic] = useState<Topic | null>(locationState?.topic ?? null)
   const [error, setError] = useState<string | null>(null)
   const [wrapUpTriggered, setWrapUpTriggered] = useState(false)
@@ -87,22 +88,26 @@ export function SessionPage() {
   const handleSendVoice = async (blob: Blob) => {
     if (!sessionId) return
     setIsProcessing(true)
+    setProcessingStage('recognizing')
     try {
       const data = await sendVoice(sessionId, blob)
       if (data.error || (!data.user_transcript && !data.reply_text)) {
         addMessage({ role: 'assistant', text: data.error ?? 'Could not recognize speech', error: true })
         return
       }
+      setProcessingStage('thinking')
       addMessage({ role: 'user', text: data.user_transcript })
+      setProcessingStage('speaking')
       addMessage({ role: 'assistant', text: data.reply_text, audioBase64: data.audio_base64 || undefined })
       if (data.audio_base64) {
         const audio = new Audio(`data:audio/wav;base64,${data.audio_base64}`)
-        audio.play()
+        await audio.play()
       }
     } catch (err) {
       addMessage({ role: 'assistant', text: `Error: ${err instanceof Error ? err.message : 'unknown'}`, error: true })
     } finally {
       setIsProcessing(false)
+      setProcessingStage('idle')
     }
   }
 
@@ -111,7 +116,7 @@ export function SessionPage() {
     setWrapUpTriggered(true)
     try {
       const data = await wrapUp(sessionId)
-      addMessage({ role: 'assistant', text: data.reply })
+      addMessage({ role: 'assistant', text: data.reply, wrapUp: true })
     } catch {
       // silent fail
     }
@@ -123,8 +128,8 @@ export function SessionPage() {
     try {
       if (!wrapUpTriggered) {
         setWrapUpTriggered(true)
-        const wrapData = await wrapUp(sessionId)
-        addMessage({ role: 'assistant', text: wrapData.reply })
+      const wrapData = await wrapUp(sessionId)
+      addMessage({ role: 'assistant', text: wrapData.reply, wrapUp: true })
       }
       const result: EvaluationResult = await endSession(sessionId)
       navigate(`/result/${sessionId}`, { state: { result, topic } })
@@ -170,7 +175,7 @@ export function SessionPage() {
         {mode === 'text' ? (
           <MessageInput onSend={handleSendText} disabled={isProcessing} />
         ) : (
-          <PushToTalkButton onRecordComplete={handleSendVoice} disabled={isProcessing} isProcessing={isProcessing} />
+          <PushToTalkButton onRecordComplete={handleSendVoice} disabled={isProcessing} stage={processingStage} />
         )}
       </footer>
     </div>

@@ -1,19 +1,38 @@
 import { useRef, useState } from 'react'
 import { useRecorder } from '../hooks/useRecorder'
+import type { ProcessingStage } from '../types'
 
 interface PushToTalkButtonProps {
   onRecordComplete: (blob: Blob) => void
   disabled: boolean
-  isProcessing: boolean
+  stage: ProcessingStage
 }
 
-export function PushToTalkButton({ onRecordComplete, disabled, isProcessing }: PushToTalkButtonProps) {
+const STAGE_LABELS: Record<ProcessingStage, string> = {
+  idle: 'Hold to speak',
+  listening: 'Listening…',
+  recognizing: 'Recognizing…',
+  thinking: 'Thinking…',
+  speaking: 'Speaking…',
+}
+
+const STAGE_ICONS: Record<ProcessingStage, string> = {
+  idle: '🎤',
+  listening: '🔴',
+  recognizing: '⏳',
+  thinking: '💭',
+  speaking: '🔊',
+}
+
+export function PushToTalkButton({ onRecordComplete, disabled, stage }: PushToTalkButtonProps) {
   const { isRecording, error, start, stop } = useRecorder()
   const [active, setActive] = useState(false)
   const recordingRef = useRef(false)
 
+  const isBusy = stage !== 'idle'
+
   const handleDown = async () => {
-    if (disabled || isProcessing) return
+    if (disabled || isBusy) return
     setActive(true)
     recordingRef.current = true
     await start()
@@ -27,8 +46,9 @@ export function PushToTalkButton({ onRecordComplete, disabled, isProcessing }: P
     if (blob.size > 0) onRecordComplete(blob)
   }
 
-  const label = isProcessing ? 'Processing…' : isRecording ? 'Recording…' : 'Hold to speak'
-  const className = `ptt-button ${active ? 'ptt-button--active' : ''} ${isProcessing ? 'ptt-button--processing' : ''}`
+  const label = isRecording ? STAGE_LABELS.listening : STAGE_LABELS[stage]
+  const icon = isRecording ? STAGE_ICONS.listening : STAGE_ICONS[stage]
+  const className = `ptt-button ${active ? 'ptt-button--active' : ''} ${isBusy ? 'ptt-button--processing' : ''}`
 
   return (
     <div className="ptt-wrapper">
@@ -39,9 +59,9 @@ export function PushToTalkButton({ onRecordComplete, disabled, isProcessing }: P
         onMouseLeave={handleUp}
         onTouchStart={handleDown}
         onTouchEnd={handleUp}
-        disabled={disabled || isProcessing}
+        disabled={disabled || isBusy}
       >
-        🎤 {label}
+        {icon} {label}
       </button>
       {error && <div className="ptt-error">{error}</div>}
     </div>

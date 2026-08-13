@@ -84,6 +84,13 @@ body {
   color: #f0a0a0;
 }
 
+.message--wrap-up {
+  background: var(--wrap-up-bubble, #7c3aed);
+  color: white;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  font-style: italic;
+}
+
 .message__play {
   margin-top: 6px;
   background: rgba(255, 255, 255, 0.15);
