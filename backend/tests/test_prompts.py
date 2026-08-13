@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from app.llm.prompts import build_system_prompt, WRAP_UP_INSTRUCTION
+from app.llm.prompts import WRAP_UP_INSTRUCTION, build_system_prompt
 
 
 def test_emma_free_talk_prompt() -> None:

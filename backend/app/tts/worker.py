@@ -22,8 +22,8 @@ os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 def main() -> None:
     import argparse
 
-    import torch
     import numpy as np
+    import torch
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--language", default="en")

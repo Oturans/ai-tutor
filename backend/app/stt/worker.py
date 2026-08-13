@@ -20,10 +20,10 @@ os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 def main() -> None:
     import argparse
 
-    from pydub import AudioSegment
+    import numpy as np
     import soundfile as sf
     from faster_whisper import WhisperModel
-    import numpy as np
+    from pydub import AudioSegment
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", default="tiny")
