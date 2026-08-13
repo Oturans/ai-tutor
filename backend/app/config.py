@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from dotenv import load_dotenv
 import os
+from dataclasses import dataclass, field
+from typing import Literal
 
+from dotenv import load_dotenv
 
 load_dotenv()
 
@@ -21,6 +22,12 @@ def _get_env_list(key: str, default: list[str] | None = None) -> list[str]:
 
 @dataclass
 class Settings:
+    environment: Literal["dev", "prod", "test"] = field(
+        default_factory=lambda: _get_env("ENVIRONMENT", "dev")  # type: ignore[return-value]
+    )
+    log_level: str = field(default_factory=lambda: _get_env("LOG_LEVEL", "INFO"))
+    database_url: str = field(default_factory=lambda: _get_env("DATABASE_URL", ""))
+
     ollama_base_url: str = field(default_factory=lambda: _get_env("OLLAMA_BASE_URL", "http://localhost:11434/v1"))
     ollama_api_key: str = field(default_factory=lambda: _get_env("OLLAMA_API_KEY", "ollama"))
     ollama_model: str = field(default_factory=lambda: _get_env("OLLAMA_MODEL", "deepseek-v4-flash:0731-cloud"))
