@@ -3,12 +3,20 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-from sqlmodel import select
+from sqlmodel import select, text
 
 from app.db.database import get_db_session
+from app.db.models import Error as DBError
 from app.db.models import Message as DBMessage
+from app.db.models import NewWord as DBNewWord
 from app.db.models import Session as DBSessionModel
 from app.dialog.manager import DialogManager, SessionNotFoundError
+from app.evaluator.evaluator import (
+    ErrorItem,
+    EvaluationResult,
+    NewWordItem,
+    RadarScores,
+)
 
 
 class FakeLLM:
@@ -21,9 +29,45 @@ class FakeLLM:
         return f"reply-{len(self.calls)}"
 
 
+class FakeEvaluator:
+    """Deterministic evaluator stub."""
+
+    async def evaluate(self, messages: list[dict]) -> EvaluationResult:
+        return EvaluationResult(
+            radar=RadarScores(vocabulary=60, grammar=50, fluency=70, comprehension=80),
+            errors=[
+                ErrorItem(
+                    type="grammar",
+                    original="I has",
+                    correction="I have",
+                    note="Глагол 'have' для I",
+                ),
+            ],
+            new_words=[NewWordItem(word="sister", translation="сестра")],
+            comment="Good job!",
+        )
+
+
 @pytest.fixture
 def manager() -> DialogManager:
-    return DialogManager(llm=FakeLLM())
+    from app.db.database import get_engine
+    from app.db.models import SQLModel
+    SQLModel.metadata.create_all(get_engine())
+    _clear_db()
+    yield DialogManager(llm=FakeLLM())
+    _clear_db()
+
+
+def _clear_db() -> None:
+    try:
+        with get_db_session() as db:
+            db.exec(text("DELETE FROM error"))
+            db.exec(text("DELETE FROM newword"))
+            db.exec(text("DELETE FROM message"))
+            db.exec(text("DELETE FROM session"))
+            db.commit()
+    except Exception:
+        pass
 
 
 # --- start_session ---
@@ -194,3 +238,83 @@ async def test_load_session_from_db_restores_history(manager: DialogManager) -> 
     assert history[3]["content"] == "I have a sister"
     assert history[5]["content"] == "She is 20"
     assert history[7]["content"] == "What is her name?"
+
+
+# --- end_session ---
+
+@pytest.mark.asyncio
+async def test_end_session_returns_evaluation_result(manager: DialogManager) -> None:
+    session_id, _ = await manager.start_session("ft_family")
+    await manager.respond_text(session_id, "I have a sister")
+
+    evaluator = FakeEvaluator()
+    result = await manager.end_session(session_id, evaluator)
+
+    assert result.radar.vocabulary == 60
+    assert result.radar.grammar == 50
+    assert len(result.errors) == 1
+    assert result.errors[0].original == "I has"
+    assert len(result.new_words) == 1
+    assert result.new_words[0].word == "sister"
+    assert result.comment == "Good job!"
+
+
+@pytest.mark.asyncio
+async def test_end_session_persists_result_to_db(manager: DialogManager) -> None:
+    session_id, _ = await manager.start_session("ft_family")
+    await manager.respond_text(session_id, "I have a sister")
+
+    evaluator = FakeEvaluator()
+    await manager.end_session(session_id, evaluator)
+
+    with get_db_session() as db:
+        session = db.exec(select(DBSessionModel).where(DBSessionModel.id == session_id)).first()
+        assert session is not None
+        assert session.radar_json is not None
+        assert session.comment == "Good job!"
+        assert session.ended_at is not None
+        assert session.duration_sec >= 0
+
+        errors = db.exec(select(DBError).where(DBError.session_id == session_id)).all()
+        assert len(errors) == 1
+        assert errors[0].original == "I has"
+
+        words = db.exec(select(DBNewWord).where(DBNewWord.session_id == session_id)).all()
+        assert len(words) == 1
+        assert words[0].word == "sister"
+
+
+@pytest.mark.asyncio
+async def test_end_session_is_idempotent(manager: DialogManager) -> None:
+    session_id, _ = await manager.start_session("ft_family")
+    await manager.respond_text(session_id, "I have a sister")
+
+    evaluator = FakeEvaluator()
+    result1 = await manager.end_session(session_id, evaluator)
+    ended_at_1 = _get_ended_at(session_id)
+
+    result2 = await manager.end_session(session_id, evaluator)
+    ended_at_2 = _get_ended_at(session_id)
+
+    assert result1.radar.vocabulary == result2.radar.vocabulary
+    assert result1.errors == result2.errors
+    assert ended_at_1 == ended_at_2
+
+    with get_db_session() as db:
+        errors = db.exec(select(DBError).where(DBError.session_id == session_id)).all()
+        words = db.exec(select(DBNewWord).where(DBNewWord.session_id == session_id)).all()
+        assert len(errors) == 1
+        assert len(words) == 1
+
+
+@pytest.mark.asyncio
+async def test_end_session_unknown_session_raises(manager: DialogManager) -> None:
+    evaluator = FakeEvaluator()
+    with pytest.raises(SessionNotFoundError):
+        await manager.end_session("nonexistent", evaluator)
+
+
+def _get_ended_at(session_id: str):
+    with get_db_session() as db:
+        session = db.exec(select(DBSessionModel).where(DBSessionModel.id == session_id)).first()
+        return session.ended_at if session else None
