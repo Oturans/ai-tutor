@@ -39,13 +39,25 @@ export interface StartSessionResponse {
   topic: Topic
 }
 
+export interface RadarScores {
+  vocabulary: number
+  grammar: number
+  fluency: number
+  comprehension: number
+}
+
 export interface SessionInfo {
   id: string
   topic_id: string
+  topic_title_ru?: string | null
   mode: string
   character: string
   created_at: string
   duration_sec: number
+  radar_json?: string | null
+  radar?: RadarScores | null
+  comment?: string | null
+  ended_at?: string | null
 }
 
 export interface MessageSchema {
@@ -54,8 +66,44 @@ export interface MessageSchema {
   created_at: string
 }
 
+export interface ErrorItem {
+  type: string
+  original: string
+  correction: string
+  note: string
+}
+
+export interface NewWordItem {
+  word: string
+  translation: string
+}
+
+export interface EvaluationResult {
+  radar: RadarScores
+  errors: ErrorItem[]
+  new_words: NewWordItem[]
+  comment: string
+}
+
 export interface SessionDetail {
   session: SessionInfo
   topic?: Topic | null
   messages: MessageSchema[]
+  errors: ErrorItem[]
+  new_words: NewWordItem[]
+}
+
+export interface ProgressPoint {
+  date: string
+  overall: number
+}
+
+export interface StatsSummary {
+  total_sessions: number
+  total_minutes: number
+  avg_overall: number | null
+  avg_duration_sec: number | null
+  last_session_at: string | null
+  avg_radar: RadarScores | null
+  progress: ProgressPoint[]
 }

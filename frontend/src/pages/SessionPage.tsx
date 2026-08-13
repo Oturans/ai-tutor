@@ -5,8 +5,8 @@ import { MessageInput } from '../components/MessageInput'
 import { PushToTalkButton } from '../components/PushToTalkButton'
 import { ModeToggle } from '../components/ModeToggle'
 import { SessionTimer } from '../components/SessionTimer'
-import { sendText, sendVoice, getSessionDetail, wrapUp } from '../api/client'
-import type { Message, Mode, Topic } from '../types'
+import { sendText, sendVoice, getSessionDetail, wrapUp, endSession } from '../api/client'
+import type { EvaluationResult, Message, MessageSchema, Mode, Topic } from '../types'
 
 interface LocationState {
   starter?: string
@@ -31,6 +31,7 @@ export function SessionPage() {
   const [topic, setTopic] = useState<Topic | null>(locationState?.topic ?? null)
   const [error, setError] = useState<string | null>(null)
   const [wrapUpTriggered, setWrapUpTriggered] = useState(false)
+  const [ending, setEnding] = useState(false)
   const loadedRef = useRef(false)
 
   useEffect(() => {
@@ -54,8 +55,8 @@ export function SessionPage() {
       .then((data) => {
         setTopic(data.topic ?? null)
         const restored: Message[] = data.messages
-          .filter((m) => m.role !== 'system')
-          .map((m) => ({
+          .filter((m: MessageSchema) => m.role !== 'system')
+          .map((m: MessageSchema) => ({
             id: crypto.randomUUID(),
             role: m.role as 'user' | 'assistant',
             text: m.content,
@@ -116,8 +117,20 @@ export function SessionPage() {
     }
   }
 
-  const handleEnd = () => {
-    navigate('/')
+  const handleEnd = async () => {
+    if (!sessionId || ending) return
+    setEnding(true)
+    try {
+      if (!wrapUpTriggered) {
+        setWrapUpTriggered(true)
+        const wrapData = await wrapUp(sessionId)
+        addMessage({ role: 'assistant', text: wrapData.reply })
+      }
+      const result: EvaluationResult = await endSession(sessionId)
+      navigate(`/result/${sessionId}`, { state: { result, topic } })
+    } catch {
+      setEnding(false)
+    }
   }
 
   if (error) {
@@ -150,8 +163,8 @@ export function SessionPage() {
       <footer className="app__footer">
         <div className="app__footer-row">
           <ModeToggle mode={mode} onChange={setMode} />
-          <button className="btn btn--end" onClick={handleEnd} disabled={isProcessing}>
-            Завершить
+          <button className="btn btn--end" onClick={handleEnd} disabled={isProcessing || ending}>
+            {ending ? 'Завершение...' : 'Завершить'}
           </button>
         </div>
         {mode === 'text' ? (

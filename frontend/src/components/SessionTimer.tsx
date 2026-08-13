@@ -19,11 +19,11 @@ export function SessionTimer({ onWrapUp, wrapUpTriggered }: SessionTimerProps) {
   }, [])
 
   useEffect(() => {
-    if (elapsed >= WRAP_UP_SEC && !triggeredRef.current) {
+    if (elapsed >= WRAP_UP_SEC && !triggeredRef.current && !wrapUpTriggered) {
       triggeredRef.current = true
       onWrapUp()
     }
-  }, [elapsed, onWrapUp])
+  }, [elapsed, onWrapUp, wrapUpTriggered])
 
   const mins = Math.floor(elapsed / 60)
   const secs = elapsed % 60

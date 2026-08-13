@@ -1,9 +1,12 @@
 import type {
   DialogTextResponse,
   DialogVoiceResponse,
+  EvaluationResult,
+  ProgressPoint,
   SessionDetail,
   SessionInfo,
   StartSessionResponse,
+  StatsSummary,
   Topic,
 } from '../types'
 
@@ -69,6 +72,19 @@ export async function wrapUp(sessionId: string): Promise<{ reply: string }> {
   return res.json()
 }
 
+export async function endSession(sessionId: string): Promise<EvaluationResult> {
+  const res = await fetch(`${API_BASE}/dialog/end`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ session_id: sessionId }),
+  })
+  if (!res.ok) {
+    const detail = await res.json().catch(() => ({}))
+    throw new Error(detail.detail ?? 'Failed to end session')
+  }
+  return res.json()
+}
+
 export async function getSessions(): Promise<SessionInfo[]> {
   const res = await fetch(`${API_BASE}/sessions`)
   if (!res.ok) throw new Error('Failed to load sessions')
@@ -78,5 +94,26 @@ export async function getSessions(): Promise<SessionInfo[]> {
 export async function getSessionDetail(sessionId: string): Promise<SessionDetail> {
   const res = await fetch(`${API_BASE}/sessions/${sessionId}`)
   if (!res.ok) throw new Error('Failed to load session')
+  return res.json()
+}
+
+export async function getStatsSummary(): Promise<StatsSummary> {
+  const res = await fetch(`${API_BASE}/stats/summary`)
+  if (!res.ok) throw new Error('Failed to load stats')
+  const data = await res.json()
+  return {
+    total_sessions: data.total_sessions ?? 0,
+    total_minutes: data.total_minutes ?? 0,
+    avg_overall: data.avg_overall ?? null,
+    avg_duration_sec: data.avg_duration_sec ?? null,
+    last_session_at: data.last_session_at ?? null,
+    avg_radar: data.avg_radar ?? null,
+    progress: data.progress ?? [],
+  }
+}
+
+export async function getStatsProgress(): Promise<ProgressPoint[]> {
+  const res = await fetch(`${API_BASE}/stats/progress`)
+  if (!res.ok) throw new Error('Failed to load progress')
   return res.json()
 }

@@ -39,6 +39,10 @@ export function HomePage() {
       <header className="page__header">
         <h1>AI English Tutor</h1>
         <p className="page__subtitle">Выберите тему для разговора</p>
+        <div className="page__nav">
+          <button className="btn" onClick={() => navigate('/history')}>История</button>
+          <button className="btn" onClick={() => navigate('/stats')}>Статистика</button>
+        </div>
       </header>
 
       {error && <div className="page__error">{error}</div>}
