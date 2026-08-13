@@ -84,8 +84,28 @@ async def run_checks(base_url: str) -> int:
             failures += 1
 
         # 2. Text dialog — first message
-        info("Checking POST /api/dialog/message (first message)…")
+        info("Checking POST /api/dialog/start…")
         session_id = f"smoke-{int(time.time())}"
+        try:
+            resp = await client.post(
+                "/api/dialog/start",
+                json={"topic_id": "ft_family", "session_id": session_id},
+            )
+            if resp.status_code == 200:
+                starter = resp.json().get("starter", "")
+                if starter and len(starter) > 5:
+                    ok(f"Dialog started: {starter[:80]}…")
+                else:
+                    fail(f"Empty or short starter: {starter!r}")
+                    failures += 1
+            else:
+                fail(f"Start returned {resp.status_code}: {resp.text[:200]}")
+                failures += 1
+        except Exception as exc:
+            fail(f"Start request failed: {exc}")
+            failures += 1
+
+        info("Checking POST /api/dialog/message (first message)…")
         try:
             resp = await client.post(
                 "/api/dialog/message",

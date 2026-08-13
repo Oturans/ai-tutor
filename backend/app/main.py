@@ -13,8 +13,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
 from app.db.database import init_db
 from app.dialog.manager import DialogManager
+from app.evaluator.evaluator import Evaluator
 from app.llm.client import OllamaClient
-from app.routers import catalog, dialog, health, sessions
+from app.routers import catalog, dialog, health, sessions, stats
 from app.stt.transcriber import WhisperTranscriber
 from app.tts.synth import TTSSynthesizer
 
@@ -34,6 +35,7 @@ async def lifespan(app: FastAPI):
         model=settings.ollama_model,
     )
     app.state.dialog = DialogManager(llm=app.state.llm)
+    app.state.evaluator = Evaluator(llm=app.state.llm)
     app.state.whisper = WhisperTranscriber(
         model_name=settings.whisper_model,
         device=settings.whisper_device,
@@ -63,3 +65,4 @@ app.include_router(health.router, prefix="/api")
 app.include_router(catalog.router, prefix="/api")
 app.include_router(dialog.router, prefix="/api")
 app.include_router(sessions.router, prefix="/api")
+app.include_router(stats.router, prefix="/api")

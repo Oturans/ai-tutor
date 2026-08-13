@@ -1,16 +1,30 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 import uuid
+from datetime import datetime, timezone
+
+from pydantic import ValidationError
+from sqlalchemy import delete
+from sqlmodel import select
 
 from app.catalog.topics import Topic, get_topic
 from app.db.database import get_db_session
+from app.db.models import Error as DBError
 from app.db.models import Message as DBMessage
+from app.db.models import NewWord as DBNewWord
 from app.db.models import Session as DBSession
+from app.evaluator.evaluator import (
+    ErrorItem,
+    EvaluationResult,
+    Evaluator,
+    NewWordItem,
+    RadarScores,
+)
 from app.llm.client import OllamaClient
 from app.llm.prompts import WRAP_UP_INSTRUCTION, build_system_prompt
-
 
 MAX_HISTORY_MESSAGES = 20
 MAX_SESSIONS = 100
@@ -29,12 +43,12 @@ class DialogManager:
         self._last_used: dict[str, float] = {}
         self._locks: dict[str, asyncio.Lock] = {}
 
-    async def start_session(self, topic_id: str) -> tuple[str, str]:
+    async def start_session(self, topic_id: str, session_id: str | None = None) -> tuple[str, str]:
         topic = get_topic(topic_id)
         if topic is None:
             raise SessionNotFoundError(f"Topic not found: {topic_id}")
 
-        session_id = str(uuid.uuid4())
+        session_id = session_id or str(uuid.uuid4())
         system_prompt = build_system_prompt(
             character=topic.character,
             mode=topic.mode,
@@ -164,6 +178,75 @@ class DialogManager:
             history.append({"role": "assistant", "content": reply})
             self._save_message_to_db(session_id, "assistant", reply)
             return reply
+
+    async def end_session(self, session_id: str, evaluator: Evaluator) -> EvaluationResult:
+        lock = self._ensure_session(session_id)
+        async with lock:
+            history = self._sessions[session_id]
+
+            with get_db_session() as db:
+                session = db.exec(
+                    select(DBSession).where(DBSession.id == session_id)
+                ).first()
+                if session is None:
+                    raise SessionNotFoundError(f"Session not found: {session_id}")
+
+                if session.ended_at is not None and session.radar_json:
+                    return self._restore_evaluation_result(db, session_id, session.radar_json, session.comment)
+
+                result = await evaluator.evaluate(history)
+
+                session.radar_json = json.dumps(result.radar.model_dump())
+                session.comment = result.comment
+                session.ended_at = datetime.now(timezone.utc)
+                if session.created_at:
+                    session.duration_sec = int(
+                        (session.ended_at - session.created_at).total_seconds()
+                    )
+                db.add(session)
+
+                db.execute(delete(DBError).where(DBError.session_id == session_id))
+                db.execute(delete(DBNewWord).where(DBNewWord.session_id == session_id))
+
+                for e in result.errors:
+                    db.add(DBError(
+                        session_id=session_id,
+                        type=e.type,
+                        original=e.original,
+                        correction=e.correction,
+                        note=e.note,
+                    ))
+                for w in result.new_words:
+                    db.add(DBNewWord(
+                        session_id=session_id,
+                        word=w.word,
+                        translation=w.translation,
+                    ))
+                db.commit()
+
+            return result
+
+    def _restore_evaluation_result(
+        self,
+        db,
+        session_id: str,
+        radar_json: str,
+        comment: str | None,
+    ) -> EvaluationResult:
+        try:
+            radar = RadarScores(**json.loads(radar_json))
+        except (json.JSONDecodeError, ValidationError):
+            radar = RadarScores(vocabulary=50, grammar=50, fluency=50, comprehension=50)
+
+        errors = db.exec(select(DBError).where(DBError.session_id == session_id)).all()
+        new_words = db.exec(select(DBNewWord).where(DBNewWord.session_id == session_id)).all()
+
+        return EvaluationResult(
+            radar=radar,
+            errors=[ErrorItem(type=e.type, original=e.original, correction=e.correction, note=e.note) for e in errors],
+            new_words=[NewWordItem(word=w.word, translation=w.translation) for w in new_words],
+            comment=comment or "",
+        )
 
     def get_history(self, session_id: str) -> list[dict]:
         return list(self._sessions.get(session_id, []))

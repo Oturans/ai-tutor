@@ -3,8 +3,8 @@ from __future__ import annotations
 import base64
 import logging
 import time
-
 from dataclasses import asdict
+
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
@@ -15,6 +15,11 @@ from app.schemas import (
     DialogTextRequest,
     DialogTextResponse,
     DialogVoiceResponse,
+    EndSessionRequest,
+    ErrorSchema,
+    EvaluationResultSchema,
+    NewWordSchema,
+    RadarScoresSchema,
     StartSessionRequest,
     StartSessionResponse,
     TopicSchema,
@@ -34,7 +39,7 @@ async def dialog_start(req: StartSessionRequest, request: Request) -> StartSessi
     dialog: DialogManager = request.app.state.dialog
     t0 = time.monotonic()
     try:
-        session_id, starter = await dialog.start_session(req.topic_id)
+        session_id, starter = await dialog.start_session(req.topic_id, req.session_id)
     except LLMError as exc:
         logger.warning("[start] LLM error: %s", exc)
         return JSONResponse(status_code=503, content={"detail": str(exc)})
@@ -153,3 +158,29 @@ async def dialog_wrap_up(request: Request) -> WrapUpResponse:
         return JSONResponse(status_code=503, content={"detail": str(exc)})
 
     return WrapUpResponse(session_id=session_id, reply=reply)
+
+
+@router.post("/dialog/end", response_model=EvaluationResultSchema)
+async def dialog_end(req: EndSessionRequest, request: Request) -> EvaluationResultSchema:
+    dialog: DialogManager = request.app.state.dialog
+    evaluator = request.app.state.evaluator
+    t0 = time.monotonic()
+    try:
+        result = await dialog.end_session(req.session_id, evaluator)
+    except SessionNotFoundError:
+        return JSONResponse(status_code=404, content={"detail": "Session not found"})
+    except LLMError as exc:
+        logger.warning("[end] LLM error: %s", exc)
+        return JSONResponse(status_code=503, content={"detail": str(exc)})
+
+    elapsed = (time.monotonic() - t0) * 1000
+    logger.info("[end] session=%s eval=%.0fms radar=%s errors=%d words=%d",
+                req.session_id[:8], elapsed, result.radar.model_dump(),
+                len(result.errors), len(result.new_words))
+
+    return EvaluationResultSchema(
+        radar=RadarScoresSchema(**result.radar.model_dump()),
+        errors=[ErrorSchema(**e.model_dump()) for e in result.errors],
+        new_words=[NewWordSchema(**w.model_dump()) for w in result.new_words],
+        comment=result.comment,
+    )
