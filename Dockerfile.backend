@@ -1,0 +1,37 @@
+# Backend Docker image
+FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim
+
+WORKDIR /app
+
+# Install system dependencies required by PyTorch, Whisper, Silero and audio codecs.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ffmpeg \
+    libsndfile1 \
+    libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Enable bytecode compilation and set Python to unbuffered mode.
+ENV UV_COMPILE_BYTECODE=1
+ENV PYTHONUNBUFFERED=1
+
+# Copy dependency metadata and lockfile first for efficient layer caching.
+COPY backend/pyproject.toml backend/uv.lock ./
+COPY backend/alembic.ini ./
+
+# Install project dependencies (without dev group).
+RUN uv sync --frozen --no-dev --all-extras
+
+# Copy application source and migrations.
+COPY backend/app ./app
+COPY backend/alembic ./alembic
+COPY backend/scripts/docker-entrypoint.sh /entrypoint.sh
+
+# Ensure the database directory is present.
+RUN mkdir -p /app/data
+
+ENV SKIP_ALEMBIC=0
+ENV DATABASE_URL=sqlite:///app/data/tutor.db
+
+EXPOSE 8000
+
+ENTRYPOINT ["/entrypoint.sh"]

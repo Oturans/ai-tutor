@@ -7,7 +7,7 @@ BACKEND_PORT := 8000
 FRONTEND_PORT := 5173
 PID_DIR := /tmp/ai-tutor-pids
 
-.PHONY: setup install install-system install-python install-uv install-ffmpeg install-ollama install-ollama-models install-backend install-frontend download-stt-model download-tts-model dev dev-backend dev-frontend restart restart-backend restart-frontend stop stop-backend stop-frontend status test test-all smoke bench clean help
+.PHONY: setup install install-system install-python install-uv install-ffmpeg install-ollama install-ollama-models install-backend install-frontend download-stt-model download-tts-model dev dev-backend dev-frontend restart restart-backend restart-frontend stop stop-backend stop-frontend status test test-all smoke bench clean help db-upgrade db-downgrade db-revision db-current db-history db-check
 
 help:
 	@echo "AI English Tutor — available targets:"
@@ -28,6 +28,12 @@ help:
 	@echo "  make smoke          — run smoke test (auto-starts backend on port 8011)"
 	@echo "  make test-all       — unit tests + smoke test"
 	@echo "  make bench          — benchmark latency (requires running backend)"
+	@echo "  make db-upgrade     — run Alembic migrations up to head"
+	@echo "  make db-downgrade   — revert Alembic migrations to base"
+	@echo "  make db-revision    — generate a new Alembic migration (MESSAGE=...)"
+	@echo "  make db-current     — show current Alembic revision"
+	@echo "  make db-history     — show Alembic migration history"
+	@echo "  make db-check       — check for model/migration drift"
 	@echo "  make clean          — remove build artifacts"
 	@echo "  make help           — show this help"
 
@@ -250,6 +256,31 @@ test-all: test smoke
 bench:
 	@export PATH="$$HOME/.local/bin:$$PATH"; \
 	cd backend && uv run python ../scripts/bench.py --base-url http://localhost:8000 --runs 5
+
+# ─── Database migrations (Alembic) ───
+db-upgrade:
+	@export PATH="$$HOME/.local/bin:$$PATH"; \
+	cd backend && uv run alembic upgrade head
+
+db-downgrade:
+	@export PATH="$$HOME/.local/bin:$$PATH"; \
+	cd backend && uv run alembic downgrade base
+
+db-revision:
+	@export PATH="$$HOME/.local/bin:$$PATH"; \
+	cd backend && uv run alembic revision --autogenerate -m "$(MESSAGE)"
+
+db-current:
+	@export PATH="$$HOME/.local/bin:$$PATH"; \
+	cd backend && uv run alembic current
+
+db-history:
+	@export PATH="$$HOME/.local/bin:$$PATH"; \
+	cd backend && uv run alembic history --indicate-current
+
+db-check:
+	@export PATH="$$HOME/.local/bin:$$PATH"; \
+	cd backend && uv run alembic check
 
 # ─── Cleanup ───
 clean:
