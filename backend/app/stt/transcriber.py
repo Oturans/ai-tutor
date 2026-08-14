@@ -12,10 +12,17 @@ logger = logging.getLogger("ai-tutor.stt")
 
 
 class WhisperTranscriber:
-    def __init__(self, model_name: str = "tiny", device: str = "auto", compute_type: str = "int8") -> None:
+    def __init__(
+        self,
+        model_name: str = "tiny",
+        device: str = "auto",
+        compute_type: str = "int8",
+        timeout: float = 60.0,
+    ) -> None:
         self._model_name = model_name
         self._device = device
         self._compute_type = compute_type
+        self._timeout = timeout
         self._proc: asyncio.subprocess.Process | None = None
         self._lock = asyncio.Lock()
         self._env = {**os.environ, "KMP_DUPLICATE_LIB_OK": "TRUE"}
@@ -81,7 +88,7 @@ class WhisperTranscriber:
                 return ""
 
             try:
-                resp_line = await asyncio.wait_for(proc.stdout.readline(), timeout=60.0)
+                resp_line = await asyncio.wait_for(proc.stdout.readline(), timeout=self._timeout)
                 data = json.loads(resp_line.decode())
                 if "error" in data:
                     logger.warning("[stt] worker returned error: %s", data["error"])

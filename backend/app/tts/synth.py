@@ -12,9 +12,10 @@ logger = logging.getLogger("ai-tutor.tts")
 
 
 class TTSSynthesizer:
-    def __init__(self, language: str = "en", speaker: str = "en_0") -> None:
+    def __init__(self, language: str = "en", speaker: str = "en_0", timeout: float = 60.0) -> None:
         self._language = language
         self._speaker = speaker
+        self._timeout = timeout
         self._proc: asyncio.subprocess.Process | None = None
         self._lock = asyncio.Lock()
         self._env = {**os.environ, "KMP_DUPLICATE_LIB_OK": "TRUE"}
@@ -78,7 +79,7 @@ class TTSSynthesizer:
                 return b""
 
             try:
-                resp_line = await asyncio.wait_for(proc.stdout.readline(), timeout=60.0)
+                resp_line = await asyncio.wait_for(proc.stdout.readline(), timeout=self._timeout)
                 data = json.loads(resp_line.decode())
                 if "error" in data:
                     logger.warning("[tts] worker returned error: %s", data["error"])
@@ -87,7 +88,7 @@ class TTSSynthesizer:
                 audio_len = data.get("audio_len", 0)
                 if audio_len <= 0:
                     return b""
-                wav_bytes = await asyncio.wait_for(proc.stdout.readexactly(audio_len), timeout=60.0)
+                wav_bytes = await asyncio.wait_for(proc.stdout.readexactly(audio_len), timeout=self._timeout)
                 return wav_bytes
             except (asyncio.TimeoutError, json.JSONDecodeError, UnicodeDecodeError, asyncio.IncompleteReadError) as exc:
                 logger.warning("[tts] worker response failed: %s", exc)

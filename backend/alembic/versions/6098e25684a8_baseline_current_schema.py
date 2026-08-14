@@ -1,15 +1,15 @@
 """baseline current schema
 
 Revision ID: 6098e25684a8
-Revises: 
+Revises:
 Create Date: 2026-08-13 19:46:25.178437
 
 """
 from typing import Sequence, Union
 
-from alembic import op
 import sqlalchemy as sa
 
+from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = '6098e25684a8'

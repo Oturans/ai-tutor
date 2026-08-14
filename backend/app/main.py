@@ -41,10 +41,12 @@ async def lifespan(app: FastAPI):
         model_name=settings.whisper_model,
         device=settings.whisper_device,
         compute_type=settings.whisper_compute_type,
+        timeout=settings.stt_timeout,
     )
     app.state.tts = TTSSynthesizer(
         language=settings.tts_language,
         speaker=settings.tts_speaker,
+        timeout=settings.tts_timeout,
     )
     yield
     await app.state.whisper.stop()

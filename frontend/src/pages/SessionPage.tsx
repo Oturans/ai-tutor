@@ -27,13 +27,14 @@ export function SessionPage() {
 
   const [messages, setMessages] = useState<Message[]>([])
   const [mode, setMode] = useState<Mode>(() => (localStorage.getItem('ai-tutor-mode') as Mode) || 'voice')
-  const [isProcessing, setIsProcessing] = useState(false)
   const [processingStage, setProcessingStage] = useState<ProcessingStage>('idle')
   const [topic, setTopic] = useState<Topic | null>(locationState?.topic ?? null)
   const [error, setError] = useState<string | null>(null)
   const [wrapUpTriggered, setWrapUpTriggered] = useState(false)
   const [ending, setEnding] = useState(false)
   const loadedRef = useRef(false)
+
+  const isProcessing = processingStage !== 'idle'
 
   useEffect(() => {
     localStorage.setItem('ai-tutor-mode', mode)
@@ -74,20 +75,19 @@ export function SessionPage() {
   const handleSendText = async (text: string) => {
     if (!sessionId) return
     addMessage({ role: 'user', text })
-    setIsProcessing(true)
+    setProcessingStage('thinking')
     try {
       const data = await sendText(sessionId, text)
       addMessage({ role: 'assistant', text: data.reply })
     } catch (err) {
       addMessage({ role: 'assistant', text: `Error: ${err instanceof Error ? err.message : 'unknown'}`, error: true })
     } finally {
-      setIsProcessing(false)
+      setProcessingStage('idle')
     }
   }
 
   const handleSendVoice = async (blob: Blob) => {
     if (!sessionId) return
-    setIsProcessing(true)
     setProcessingStage('recognizing')
     try {
       const data = await sendVoice(sessionId, blob)
@@ -101,12 +101,15 @@ export function SessionPage() {
       addMessage({ role: 'assistant', text: data.reply_text, audioBase64: data.audio_base64 || undefined })
       if (data.audio_base64) {
         const audio = new Audio(`data:audio/wav;base64,${data.audio_base64}`)
-        await audio.play()
+        try {
+          await audio.play()
+        } catch (playErr) {
+          console.warn('Audio playback failed:', playErr)
+        }
       }
     } catch (err) {
       addMessage({ role: 'assistant', text: `Error: ${err instanceof Error ? err.message : 'unknown'}`, error: true })
     } finally {
-      setIsProcessing(false)
       setProcessingStage('idle')
     }
   }
@@ -128,8 +131,8 @@ export function SessionPage() {
     try {
       if (!wrapUpTriggered) {
         setWrapUpTriggered(true)
-      const wrapData = await wrapUp(sessionId)
-      addMessage({ role: 'assistant', text: wrapData.reply, wrapUp: true })
+        const wrapData = await wrapUp(sessionId)
+        addMessage({ role: 'assistant', text: wrapData.reply, wrapUp: true })
       }
       const result: EvaluationResult = await endSession(sessionId)
       navigate(`/result/${sessionId}`, { state: { result, topic } })
