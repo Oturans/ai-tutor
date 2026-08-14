@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 
 os.environ.setdefault("SKIP_ALEMBIC", "1")
+os.environ.setdefault("PRELOAD_WORKERS", "false")
 
 import pytest
 from sqlmodel import SQLModel

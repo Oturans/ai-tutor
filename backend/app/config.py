@@ -45,6 +45,7 @@ class Settings:
     stt_timeout: float = field(default_factory=lambda: float(_get_env("STT_TIMEOUT", "60")))
     tts_timeout: float = field(default_factory=lambda: float(_get_env("TTS_TIMEOUT", "60")))
     max_audio_size: int = field(default_factory=lambda: int(_get_env("MAX_AUDIO_SIZE", str(10 * 1024 * 1024))))
+    preload_workers: bool = field(default_factory=lambda: _get_env("PRELOAD_WORKERS", "true").lower() in ("1", "true", "yes"))
 
 
 settings = Settings()

@@ -9,6 +9,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from app.catalog.topics import get_topic
+from app.config import settings
 from app.dialog.manager import DialogManager, SessionNotFoundError
 from app.llm.client import LLMError
 from app.schemas import (
@@ -83,6 +84,12 @@ async def dialog_voice(request: Request) -> DialogVoiceResponse:
         return JSONResponse(status_code=400, content={"detail": "session_id and audio are required"})
 
     audio_bytes = await audio_file.read()
+    if len(audio_bytes) > settings.max_audio_size:
+        return JSONResponse(
+            status_code=413,
+            content={"detail": f"Audio file too large: {len(audio_bytes)} bytes (max {settings.max_audio_size})"},
+        )
+
     t_form = time.monotonic()
 
     whisper = request.app.state.whisper

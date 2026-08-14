@@ -25,6 +25,8 @@ logging.basicConfig(
     datefmt="%H:%M:%S",
 )
 
+logger = logging.getLogger("ai-tutor.main")
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -48,6 +50,15 @@ async def lifespan(app: FastAPI):
         speaker=settings.tts_speaker,
         timeout=settings.tts_timeout,
     )
+
+    if settings.preload_workers:
+        try:
+            await app.state.whisper._ensure_worker()
+            await app.state.tts._ensure_worker()
+            logger.info("STT/TTS workers preloaded")
+        except Exception as exc:
+            logger.warning("Failed to preload STT/TTS workers: %s", exc)
+
     yield
     await app.state.whisper.stop()
     await app.state.tts.stop()

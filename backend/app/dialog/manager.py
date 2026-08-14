@@ -159,8 +159,9 @@ class DialogManager:
             history.append({"role": "user", "content": user_text})
             self._save_message_to_db(session_id, "user", user_text)
             truncated = self._truncate(history)
+            history[:] = truncated
             try:
-                reply = await self._llm.chat(truncated)
+                reply = await self._llm.chat(history)
             except Exception:
                 history.pop()
                 raise
@@ -174,7 +175,8 @@ class DialogManager:
             history = self._sessions[session_id]
             history.append({"role": "system", "content": WRAP_UP_INSTRUCTION})
             truncated = self._truncate(history)
-            reply = await self._llm.chat(truncated)
+            history[:] = truncated
+            reply = await self._llm.chat(history)
             history.append({"role": "assistant", "content": reply})
             self._save_message_to_db(session_id, "assistant", reply)
             return reply

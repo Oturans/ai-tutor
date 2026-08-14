@@ -212,6 +212,20 @@ def test_api_session_detail_not_found(client: TestClient) -> None:
     assert "detail" in resp.json()
 
 
+def test_api_dialog_voice_rejects_oversized_audio(client: TestClient) -> None:
+    start = client.post("/api/dialog/start", json={"topic_id": "ft_family"})
+    session_id = start.json()["session_id"]
+
+    oversized = b"\x00" * (10 * 1024 * 1024 + 1)
+    resp = client.post(
+        "/api/dialog/voice",
+        data={"session_id": session_id},
+        files={"audio": ("audio.webm", oversized, "audio/webm")},
+    )
+    assert resp.status_code == 413
+    assert "too large" in resp.json()["detail"].lower()
+
+
 # --- Dialog end API ---
 
 def test_api_dialog_end_returns_evaluation(client: TestClient) -> None:

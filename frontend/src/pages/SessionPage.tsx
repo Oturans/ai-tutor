@@ -127,6 +127,9 @@ export function SessionPage() {
 
   const handleEnd = async () => {
     if (!sessionId || ending) return
+    if (!window.confirm('Завершить занятие? Результат будет сохранён в истории.')) {
+      return
+    }
     setEnding(true)
     try {
       if (!wrapUpTriggered) {

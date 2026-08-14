@@ -106,6 +106,12 @@ export function SessionDetailPage() {
           )}
         </div>
 
+        {!session.ended_at && (
+          <div className="session-badge session-badge--unfinished">
+            Сессия не завершена · оценка недоступна
+          </div>
+        )}
+
         {session.radar && (
           <div className="result-page__score result-page__score--detail">
             <div className="score-circle" style={{ '--score': overall ?? 0 } as React.CSSProperties}>
@@ -122,8 +128,8 @@ export function SessionDetailPage() {
           </div>
         )}
 
-        <ErrorTable errors={errors} />
-        <NewWordsList words={new_words} />
+        {session.ended_at && <ErrorTable errors={errors} />}
+        {session.ended_at && <NewWordsList words={new_words} />}
 
         <div className="result-section">
           <h3 className="result-section__title">Диалог</h3>
