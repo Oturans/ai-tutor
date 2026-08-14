@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import logging
+import logging.config
 import os
+from contextlib import asynccontextmanager
 
 os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
-
-from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -17,19 +17,54 @@ from app.evaluator.evaluator import Evaluator
 from app.llm.client import OllamaClient
 from app.routers import catalog, dialog, health, sessions, stats
 from app.stt.transcriber import WhisperTranscriber
+from app.tts.say_synth import SaySynthesizer
 from app.tts.synth import TTSSynthesizer
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-    datefmt="%H:%M:%S",
-)
+
+def _setup_logging() -> None:
+    logging.config.dictConfig({
+        "version": 1,
+        "disable_existing_loggers": False,
+        "formatters": {
+            "standard": {
+                "format": "%(asctime)s %(levelname)-8s %(name)-20s: %(message)s",
+                "datefmt": "%H:%M:%S",
+            },
+        },
+        "handlers": {
+            "console": {
+                "class": "logging.StreamHandler",
+                "formatter": "standard",
+                "level": "INFO",
+            },
+            "file": {
+                "class": "logging.FileHandler",
+                "filename": "/tmp/ai-tutor-app.log",
+                "formatter": "standard",
+                "level": "INFO",
+                "mode": "a",
+            },
+        },
+        "loggers": {
+            "ai-tutor": {
+                "level": "INFO",
+                "handlers": ["console", "file"],
+                "propagate": True,
+            },
+        },
+        "root": {
+            "level": "INFO",
+            "handlers": ["console", "file"],
+        },
+    })
+
 
 logger = logging.getLogger("ai-tutor.main")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    _setup_logging()
     init_db()
     app.state.llm = OllamaClient(
         base_url=settings.ollama_base_url,
@@ -45,11 +80,14 @@ async def lifespan(app: FastAPI):
         compute_type=settings.whisper_compute_type,
         timeout=settings.stt_timeout,
     )
-    app.state.tts = TTSSynthesizer(
-        language=settings.tts_language,
-        speaker=settings.tts_speaker,
-        timeout=settings.tts_timeout,
-    )
+    if settings.tts_engine == "say":
+        app.state.tts = SaySynthesizer(voice=settings.say_voice)
+    else:
+        app.state.tts = TTSSynthesizer(
+            language=settings.tts_language,
+            speaker=settings.tts_speaker,
+            timeout=settings.tts_timeout,
+        )
 
     if settings.preload_workers:
         try:
