@@ -155,13 +155,15 @@ start-backend: stop-backend $(PID_DIR)
 	bash -c 'cd backend && exec uv run uvicorn app.main:app --port $(BACKEND_PORT) > /tmp/ai-tutor-backend.log 2>&1' & \
 	backend_pid=$$!; \
 	echo $$backend_pid > $(PID_DIR)/backend.pid; \
-	sleep 5; \
-	if curl -s http://localhost:$(BACKEND_PORT)/api/health >/dev/null 2>&1; then \
-		echo "  Backend started (PID $$backend_pid)."; \
-	else \
-		echo "  Backend failed to start — check /tmp/ai-tutor-backend.log"; \
-		exit 1; \
-	fi
+	for i in $$(seq 1 60); do \
+		if curl -s http://localhost:$(BACKEND_PORT)/api/health >/dev/null 2>&1; then \
+			echo "  Backend started (PID $$backend_pid)."; \
+			exit 0; \
+		fi; \
+		sleep 1; \
+	done; \
+	echo "  Backend failed to start — check /tmp/ai-tutor-backend.log"; \
+	exit 1
 
 start-frontend: stop-frontend $(PID_DIR)
 	@bash -c 'cd $(FRONTEND_DIR) && exec npm run dev > /tmp/ai-tutor-frontend.log 2>&1' & \
@@ -208,7 +210,9 @@ restart-backend: stop-backend start-backend
 
 restart-frontend: stop-frontend start-frontend
 
-restart: stop start-backend start-frontend
+restart: stop
+	@sleep 2
+	@$(MAKE) start-backend start-frontend
 	@echo ""
 	@echo "========================================"
 	@echo "  Services restarted!"
