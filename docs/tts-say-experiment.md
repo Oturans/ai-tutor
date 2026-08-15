@@ -1,20 +1,21 @@
-# Эксперимент: macOS `say` для TTS
+# Experiment: macOS `say` for TTS
 
-## Контекст
+## Context
 
-TTS через Silero занимает 2.1–5.8 сек на типичный ответ, что делает диалог слишком медленным.
-Цель — проверить, сможет ли встроенная macOS-команда `say` заменить Silero для локальной разработки.
+TTS via Silero takes 2.1–5.8 sec for a typical reply, making the dialogue too
+slow. Goal — check whether the built-in macOS `say` command can replace Silero
+for local development.
 
-## Решения
+## Decisions
 
-| Параметр | Значение |
+| Parameter | Value |
 |---|---|
-| Движок | `/usr/bin/say` (macOS) |
-| Голос | `Alex` (по умолчанию), настраивается через `SAY_VOICE` |
-| Fallback | Silero остаётся для Linux/Docker |
-| Переключатель | `TTS_ENGINE=silero\|say` в `.env` |
+| Engine | `/usr/bin/say` (macOS) |
+| Voice | `Alex` (default), configurable via `SAY_VOICE` |
+| Fallback | Silero remains for Linux/Docker |
+| Switch | `TTS_ENGINE=silero\|say` in `.env` |
 
-## Архитектура
+## Architecture
 
 ```text
 .env:
@@ -28,15 +29,15 @@ main.py:
       app.state.tts = TTSSynthesizer(...)
 ```
 
-## Файлы
+## Files
 
-- `backend/app/tts/say_synth.py` — новый класс `SaySynthesizer`
-- `backend/app/config.py` — добавить `tts_engine`, `say_voice`
-- `backend/.env.example` — добавить `TTS_ENGINE`, `SAY_VOICE`
-- `backend/app/main.py` — выбор движка по конфигу
-- `backend/app/tts/synth.py` — не трогать (Silero fallback)
+- `backend/app/tts/say_synth.py` — new `SaySynthesizer` class
+- `backend/app/config.py` — add `tts_engine`, `say_voice`
+- `backend/.env.example` — add `TTS_ENGINE`, `SAY_VOICE`
+- `backend/app/main.py` — engine selection by config
+- `backend/app/tts/synth.py` — do not touch (Silero fallback)
 
-## Реализация
+## Implementation
 
 `say_synth.py`:
 
@@ -71,26 +72,26 @@ time say -v Alex -o /tmp/test.aiff "Hello, how are you today?"
 time say -v Samantha -o /tmp/test.aiff "I'm pretty good, thank you for asking!"
 ```
 
-## Ожидаемый результат
+## Expected result
 
-- TTS: 2.1–5.8 сек → ~100–300 мс
-- Общее время ответа: ~7.8 сек → ~2.0–2.5 сек
-- Качество: роботизированное, но понятное для A1-A2
+- TTS: 2.1–5.8 sec → ~100–300 ms
+- Total reply time: ~7.8 sec → ~2.0–2.5 sec
+- Quality: robotic but understandable for A1-A2
 
-## Риски
+## Risks
 
-| Риск | Митигация |
-|---|---|
-| `say` не работает на Linux/Docker | fallback на Silero |
-| Качество неприемлемо | вернуть `TTS_ENGINE=silero` |
-| AIFF decode медленный | оптимизировать через WAV pipe/ffmpeg |
+| Risk | Mitigation |
+|------|-----------|
+| `say` does not work on Linux/Docker | fallback to Silero |
+| Quality unacceptable | return `TTS_ENGINE=silero` |
+| AIFF decode slow | optimize via WAV pipe/ffmpeg |
 
-## Порядок работы
+## Order of work
 
-1. Benchmark голосов и формата
-2. Реализовать `SaySynthesizer`
-3. Добавить config/env
-4. Подключить в `main.py`
-5. Запустить приложение с `TTS_ENGINE=say`
-6. Сравнить perf-лог `/tmp/ai-tutor-perf.jsonl`
-7. Принять решение: оставить `say`, попробовать другой голос, или вернуть Silero/Piper
+1. Benchmark voices and format
+2. Implement `SaySynthesizer`
+3. Add config/env
+4. Wire into `main.py`
+5. Run the app with `TTS_ENGINE=say`
+6. Compare the perf log `/tmp/ai-tutor-perf.jsonl`
+7. Decide: keep `say`, try another voice, or return to Silero/Piper

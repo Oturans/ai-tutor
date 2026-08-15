@@ -1,16 +1,16 @@
-# Benchmark — производительность
+# Benchmark — performance
 
-## Окружение
-- **Maшина:** Intel Core i9-9980HK (x86_64), macOS
-- **STT:** faster-whisper tiny (CPU, int8) — persistent subprocess-воркер
-- **TTS:** Silero v3_en (CPU) — persistent subprocess-воркер
-- **LLM:** glm-5.2:cloud (ollama cloud, OpenAI-совместимый API)
-- **Дата замера:** 12 Aug 2026
+## Environment
+- **Machine:** Intel Core i9-9980HK (x86_64), macOS
+- **STT:** faster-whisper tiny (CPU, int8) — persistent subprocess worker
+- **TTS:** Silero v3_en (CPU) — persistent subprocess worker
+- **LLM:** glm-5.2:cloud (ollama cloud, OpenAI-compatible API)
+- **Measurement date:** 12 Aug 2026
 
-## Результаты после оптимизации (persistent-воркеры)
+## Results after optimization (persistent workers)
 
 ### 1. LLM Text Dialog (cloud glm-5.2:cloud)
-Полный round-trip: отправка текста → получение ответа.
+Full round-trip: send text → get reply.
 
 | min | avg | p50 | p95 | max |
 |-----|-----|-----|-----|-----|
@@ -22,47 +22,48 @@
 |-----|-----|-----|-----|-----|
 | 2.77s | 4.60s | 3.09s | 10.11s | 10.11s |
 
-Первый запрос (cold start — загрузка моделей): ~12.7 сек.
-Последующие (warm): 2.8–5.7 сек.
+First request (cold start — model loading): ~12.7 sec.
+Subsequent (warm): 2.8–5.7 sec.
 
-## Сравнение до и после оптимизации
+## Comparison before and after optimization
 
-| Метрика | До (cold workers) | После (persistent) | Ускорение |
-|---------|-------------------|---------------------|-----------|
+| Metric | Before (cold workers) | After (persistent) | Speedup |
+|--------|-----------------------|---------------------|---------|
 | LLM text round-trip | 2.43s | 2.06s | ~1.2x |
 | Voice full (min) | 10.87s | 2.77s | **3.9x** |
 | Voice full (p50) | 32.88s | 3.09s | **10.6x** |
 | Voice full (avg) | 25.65s | 4.60s | **5.6x** |
 
-## Разбивка времени (оценка, warm)
+## Time breakdown (estimate, warm)
 
-| Этап | Время |
-|------|-------|
-| STT (распознавание 4-сек аудио, модель в памяти) | ~0.8 сек |
-| LLM (cloud round-trip) | ~2.1 сек |
-| TTS (озвучка короткой фразы, модель в памяти) | ~0.3 сек |
-| **Итого (warm)** | **~3.2 сек** |
+| Stage | Time |
+|-------|------|
+| STT (recognizing 4-sec audio, model in memory) | ~0.8 sec |
+| LLM (cloud round-trip) | ~2.1 sec |
+| TTS (voicing a short phrase, model in memory) | ~0.3 sec |
+| **Total (warm)** | **~3.2 sec** |
 
-## Что было сделано
+## What was done
 
-**До:** каждый голосовой запрос запускал новые subprocess-процессы
-для STT и TTS, которые заново грузили модели (~3.5с STT + ~4.0с TTS
-= ~7.5с пустой задержки на каждый запрос).
+**Before:** each voice request started new subprocesses for STT and TTS, which
+reloaded the models (~3.5s STT + ~4.0s TTS = ~7.5s of empty latency per
+request).
 
-**После:** persistent-воркеры запускаются один раз (лениво, при
-первом запросе) и держат модели в памяти. Последующие запросы
-используют уже загруженные модели через stdin/stdout pipe-протокол.
+**After:** persistent workers start once (lazily, on the first request) and
+keep the models in memory. Subsequent requests use the already-loaded models
+via a stdin/stdout pipe protocol.
 
-Протокол:
-- STT: `{"audio_len": N}\n` + N байт аудио → `{"text": "..."}\n`
-- TTS: `{"text": "...", "speaker": "en_0"}\n` → `{"audio_len": N}\n` + N байт WAV
+Protocol:
+- STT: `{"audio_len": N}\n` + N bytes of audio → `{"text": "..."}\n`
+- TTS: `{"text": "...", "speaker": "en_0"}\n` → `{"audio_len": N}\n` + N bytes
+  of WAV
 - Shutdown: `{"cmd": "shutdown"}\n`
 
-## Дальнейшие точки оптимизации
+## Further optimization points
 
-| # | Что | Ожидаемый эффект | Сложность |
-|---|-----|------------------|-----------|
-| 1 | Streaming LLM (TTFB — показывать текст по мере генерации) | -1.0с воспринимаемой задержки | средняя |
-| 2 | Whisper beam_size=1 вместо 5 | -0.2с | низкая |
-| 3 | Предзагрузка воркеров при старте бэкенда (не лениво) | первый запрос быстрее на ~7с | низкая |
-| 4 | TTS на GPU (недоступно на Intel Mac) | — | — |
+| # | What | Expected effect | Complexity |
+|---|------|-----------------|-----------|
+| 1 | Streaming LLM (TTFB — show text as it generates) | -1.0s perceived latency | medium |
+| 2 | Whisper beam_size=1 instead of 5 | -0.2s | low |
+| 3 | Preload workers at backend startup (not lazy) | first request ~7s faster | low |
+| 4 | TTS on GPU (unavailable on Intel Mac) | — | — |

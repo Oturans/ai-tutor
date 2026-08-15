@@ -1,80 +1,101 @@
 # AI English Tutor
 
-Веб-приложение для развития разговорных навыков английского (A1–A2).
-Виртуальный учитель Emma, свободная беседа на тему "My family",
-текстовый и голосовой режим (push-to-talk).
+[![CI](https://github.com/Oturans/ai-tutor/actions/workflows/ci.yml/badge.svg)](https://github.com/Oturans/ai-tutor/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-## Требования
+A web application for developing conversational English skills (A1–A2).
+A virtual teacher, free conversation on topics, text and voice modes
+(push-to-talk), and a post-session skill assessment (radar).
+
+## Features
+
+- **Text and voice dialogue** with a virtual teacher (push-to-talk).
+- **Topic catalog** across 4 modes: free talk, role-play, description, grammar.
+- **3 teacher characters** (Emma, Tom, Grace) with distinct styles.
+- **Post-session assessment**: skill radar, error list, new words, teacher
+  comment.
+- **Session history and statistics** (session count, total time, progress).
+- **Local STT/TTS** (faster-whisper + Silero or macOS `say`) and **cloud LLM**
+  (Ollama).
+
+## Requirements
 
 - Python 3.12+ (Intel Mac: `brew install python@3.12`)
 - [uv](https://docs.astral.sh/uv/) — `curl -LsSf https://astral.sh/uv/install.sh | sh`
 - Node.js 20+
 - ffmpeg — `brew install ffmpeg`
-- Ollama с cloud-моделью (по умолчанию `glm-5.2:cloud`)
+- Ollama with a cloud model (default `deepseek-v4-flash:0731-cloud`)
 
-## Установка
+## Installation
 
 ```bash
 make install
 ```
 
-## Запуск
+## Running
 
-В двух терминалах:
+In two terminals:
 
 ```bash
 make dev-backend   # http://localhost:8000
 make dev-frontend  # http://localhost:5173
 ```
 
-Открыть http://localhost:5173
+Open http://localhost:5173
 
-## Тесты
+## Tests
 
 ```bash
 make test
 ```
 
-## Конфигурация
+## Configuration
 
-`backend/.env` (см. `.env.example`):
+`backend/.env` (see `.env.example`):
 
-| Переменная | По умолчанию | Описание |
-|------------|--------------|----------|
-| `DATABASE_URL` | `sqlite:///data/tutor.db` | База данных SQLite |
-| `OLLAMA_BASE_URL` | `http://localhost:11434/v1` | URL Ollama API |
-| `OLLAMA_API_KEY` | `ollama` | API ключ |
-| `OLLAMA_MODEL` | `deepseek-v4-flash:0731-cloud` | Модель LLM |
-| `WHISPER_MODEL` | `tiny` | Модель Whisper для STT |
-| `TTS_SPEAKER` | `en_0` | Голос Silero TTS |
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `DATABASE_URL` | `sqlite:///data/tutor.db` | SQLite database |
+| `OLLAMA_BASE_URL` | `http://localhost:11434/v1` | Ollama API URL |
+| `OLLAMA_API_KEY` | `ollama` | API key |
+| `OLLAMA_MODEL` | `deepseek-v4-flash:0731-cloud` | LLM model |
+| `WHISPER_MODEL` | `tiny` | Whisper model for STT |
+| `TTS_ENGINE` | `silero` | TTS engine: `silero` or `say` (macOS) |
+| `SAY_VOICE` | `Karen` | macOS `say` voice (when `TTS_ENGINE=say`) |
+| `TTS_SPEAKER` | `en_0` | Silero TTS voice |
+| `MAX_AUDIO_SIZE` | `10485760` | Max audio upload size in bytes |
+| `PRELOAD_WORKERS` | `true` | Preload STT/TTS workers on startup |
+| `PERF_LOG_ENABLED` | `false` | Write voice request timings to `/tmp/ai-tutor-perf.jsonl` |
 
-## База данных и миграции
+## Database and migrations
 
-Миграции управляются [Alembic](https://alembic.sqlalchemy.org/en/latest/).
+Migrations are managed by [Alembic](https://alembic.sqlalchemy.org/en/latest/).
 
 ```bash
-# Применить миграции
+# Apply migrations
 make db-upgrade
 
-# Создать новую автоматическую миграцию
+# Create a new automatic migration
 make db-revision MESSAGE=add_user_table
 
-# Текущая версия
+# Current version
 make db-current
 ```
 
-## Архитектура
+## Architecture
 
-- **Бэкенд**: FastAPI, SQLite + SQLModel + Alembic, STT через faster-whisper
-  (subprocess), TTS через Silero (subprocess), LLM через Ollama.
-- **Фронтенд**: React + Vite + TypeScript.
-- STT и TTS запускаются в отдельных subprocess-воркерах для избежания
-  конфликта библиотек (ctranslate2 и torch).
+- **Backend**: FastAPI, SQLite + SQLModel + Alembic, STT via faster-whisper
+  (subprocess), TTS via Silero or macOS `say` (subprocess), LLM via Ollama.
+- **Frontend**: React + Vite + TypeScript.
+- STT and TTS run in separate subprocess workers to avoid library conflicts
+  (ctranslate2 and torch).
+
+See [docs/architecture.md](docs/architecture.md) for a detailed description.
 
 ## Docker
 
 ```bash
-# Собрать и запустить всё (backend + frontend + ollama)
+# Build and run everything (backend + frontend + ollama)
 docker compose up --build
 ```
 
@@ -84,28 +105,21 @@ docker compose up --build
 
 ## CI
 
-Рабочий процесс `.github/workflows/ci.yml` запускает backend-тесты, линтер Ruff
-и проверяет сборку Docker-образов при каждом push/PR в `main`/`master`.
+The `.github/workflows/ci.yml` workflow runs backend tests, the Ruff linter,
+and checks Docker image builds on every push/PR to `main`/`master`.
 
-## Структура
+## Documentation
 
-```
-backend/
-  app/
-    main.py            # FastAPI app, lifespan, CORS
-    config.py          # настройки из .env
-    db/                # SQLModel models, database engine, Alembic entrypoint
-    schemas.py         # Pydantic модели
-    llm/               # Ollama клиент, промпты
-    dialog/            # Dialog manager (история сессий)
-    stt/               # Whisper transcriber + worker subprocess
-    tts/               # Silero synth + worker subprocess
-    routers/           # API эндпоинты
-  alembic/             # миграции Alembic
-  alembic.ini          # конфигурация Alembic
-frontend/src/
-  App.tsx              # главный компонент
-  api/client.ts        # HTTP клиент
-  hooks/useRecorder.ts # MediaRecorder push-to-talk
-  components/          # Chat, MessageInput, PushToTalkButton, ModeToggle
-```
+- [Architecture](docs/architecture.md)
+- [Fixed decisions](docs/decisions.md)
+- [Benchmark](docs/benchmark.md)
+- [macOS `say` TTS experiment](docs/tts-say-experiment.md)
+- [Planning docs](docs/planning/) (spec, stage plans, deferred TODO)
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+[MIT](LICENSE)

@@ -1,61 +1,64 @@
-# AI English Tutor — зафиксированные решения
+# AI English Tutor — fixed decisions
 
-## Стек
+## Stack
 
-| Компонент | Решение |
-|-----------|---------|
-| Бэкенд | Python 3.12, FastAPI, uvicorn |
-| Фронтенд | React 19, TypeScript, Vite |
+| Component | Decision |
+|-----------|----------|
+| Backend | Python 3.12, FastAPI, uvicorn |
+| Frontend | React 19, TypeScript, Vite |
 | STT | faster-whisper (`tiny`) |
 | TTS | Silero TTS (`v3_en`, speaker `en_0`) |
-| LLM | Ollama cloud API, модель `deepseek-v4-flash:0731-cloud` |
-| База данных | SQLite + SQLModel + Alembic |
-| Менеджер пакетов Python | uv |
-| Тесты | pytest (backend), vitest + Testing Library (frontend) |
+| LLM | Ollama cloud API, model `deepseek-v4-flash:0731-cloud` |
+| Database | SQLite + SQLModel + Alembic |
+| Python package manager | uv |
+| Tests | pytest (backend), vitest + Testing Library (frontend) |
 
 ## STT
 
-- **Модель:** `tiny` faster-whisper.
-- **Устройство:** `auto` (MPS на Apple Silicon, CPU на остальных).
+- **Model:** `tiny` faster-whisper.
+- **Device:** `auto` (MPS on Apple Silicon, CPU elsewhere).
 - **Compute type:** `int8`.
-- **Формат входа:** webm/opus от MediaRecorder, конвертация в WAV через `pydub`.
-- **Worker model:** subprocess worker (`backend/app/stt/worker.py`) для изоляции библиотек.
+- **Input format:** webm/opus from MediaRecorder, converted to WAV via `pydub`.
+- **Worker model:** subprocess worker (`backend/app/stt/worker.py`) to isolate
+  libraries.
 
 ## TTS
 
-- **Движок:** Silero TTS via `torch.hub`.
-- **Язык/спикер:** `v3_en`, `en_0`.
+- **Engine:** Silero TTS via `torch.hub`.
+- **Language/speaker:** `v3_en`, `en_0`.
 - **Worker model:** subprocess worker (`backend/app/tts/worker.py`).
-- **Формат выхода:** WAV bytes.
+- **Output format:** WAV bytes.
 
 ## LLM
 
-- **Провайдер:** Ollama cloud-compatible API (OpenAI-compatible `/chat/completions`).
-- **Модель:** `deepseek-v4-flash:0731-cloud`.
-- **Температура диалога:** 0.7.
-- **Температура evaluator:** 0.3.
-- **Таймаут:** 60 сек (настраивается через `LLM_TIMEOUT`).
-- **Оценка:** синхронный JSON-ответ, pydantic-валидация, 1 ретрай при невалидном JSON.
+- **Provider:** Ollama cloud-compatible API (OpenAI-compatible
+  `/chat/completions`).
+- **Model:** `deepseek-v4-flash:0731-cloud`.
+- **Dialogue temperature:** 0.7.
+- **Evaluator temperature:** 0.3.
+- **Timeout:** 60 sec (configurable via `LLM_TIMEOUT`).
+- **Assessment:** synchronous JSON response, pydantic validation, 1 retry on
+  invalid JSON.
 
-## Персонажи и режимы
+## Characters and modes
 
-| Персонаж | Режим | Особенности |
-|----------|-------|-------------|
-| Emma | free_talk | Дружелюбная беседа, A1-A2 |
-| Tom | role_play | Играет роли (официант, врач и т.д.) |
-| Grace | grammar | Фокус на целевой грамматике |
-| Grace / Emma / Tom | description | Вопросы-уточнения who/what/where/when/why |
+| Character | Mode | Features |
+|-----------|------|----------|
+| Emma | free_talk | Friendly conversation, A1-A2 |
+| Tom | role_play | Plays roles (waiter, doctor, etc.) |
+| Grace | grammar | Focus on target grammar |
+| Grace / Emma / Tom | description | Clarifying questions who/what/where/when/why |
 
-## База данных
+## Database
 
-- **SQLite** файл `backend/data/tutor.db`.
-- **Миграции:** Alembic.
-- **Таблицы:** `session`, `message`, `error`, `newword`.
-- **Datetime:** UTC-aware через `UTCDateTime` TypeDecorator.
+- **SQLite** file `backend/data/tutor.db`.
+- **Migrations:** Alembic.
+- **Tables:** `session`, `message`, `error`, `newword`.
+- **Datetime:** UTC-aware via the `UTCDateTime` TypeDecorator.
 
-## Инфраструктура
+## Infrastructure
 
 - `make dev` — foreground backend + frontend.
 - `make test` — backend unit tests.
-- `docker compose up --build` — полный стек с Ollama.
+- `docker compose up --build` — full stack with Ollama.
 - CI: GitHub Actions — backend tests, ruff, frontend tests, Docker build.
