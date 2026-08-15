@@ -46,15 +46,34 @@ class FakeLLM:
     """Deterministic LLM stub for tests."""
 
     async def chat(self, messages: list[dict], temperature: float = 0.7) -> str:
+        # Echo context: if the user introduced a name earlier, reference it.
+        for m in reversed(messages):
+            if m.get("role") == "user":
+                text = m["content"]
+                if "name is" in text:
+                    name = text.split("name is")[-1].strip().split()[0]
+                    return f"Nice to meet you, {name}!"
+                if "what is my name" in text.lower():
+                    # Look back through history for an earlier name.
+                    for h in messages:
+                        if h.get("role") == "user" and "name is" in h.get("content", ""):
+                            earlier = h["content"].split("name is")[-1].strip().split()[0]
+                            return f"Your name is {earlier}."
         return "Hello! Nice to meet you."
+
+    async def close(self) -> None:
+        pass
 
 
 @pytest.fixture
 def client() -> TestClient:
-    app.state.llm = FakeLLM()
-    app.state.dialog = DialogManager(llm=app.state.llm)
-    app.state.evaluator = FakeEvaluator()
     with TestClient(app) as c:
+        # Set fakes AFTER the lifespan (entered by TestClient) has created the
+        # real components; otherwise lifespan overwrites these with the real
+        # OllamaClient/Evaluator and tests hit the network (503 in CI).
+        app.state.llm = FakeLLM()
+        app.state.dialog = DialogManager(llm=app.state.llm)
+        app.state.evaluator = FakeEvaluator()
         _clear_db()
         yield c
     _clear_db()
