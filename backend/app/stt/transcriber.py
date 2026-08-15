@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import logging
 import os
@@ -24,12 +25,15 @@ class WhisperTranscriber:
         self._compute_type = compute_type
         self._timeout = timeout
         self._proc: asyncio.subprocess.Process | None = None
+        self._stderr_file: io.TextIOWrapper | None = None
+        self._stderr_task: asyncio.Task | None = None
         self._lock = asyncio.Lock()
         self._env = {**os.environ, "KMP_DUPLICATE_LIB_OK": "TRUE"}
 
     async def _ensure_worker(self) -> asyncio.subprocess.Process:
         if self._proc is not None and self._proc.returncode is None:
             return self._proc
+        self._stderr_file = open("/tmp/ai-tutor-stt-worker.log", "a")
         self._proc = await asyncio.create_subprocess_exec(
             sys.executable,
             str(WORKER_PATH),
@@ -41,6 +45,7 @@ class WhisperTranscriber:
             stderr=asyncio.subprocess.PIPE,
             env=self._env,
         )
+        self._stderr_task = asyncio.create_task(self._read_stderr())
         await self._wait_ready()
         return self._proc
 
@@ -64,8 +69,10 @@ class WhisperTranscriber:
                 return ""
 
             # Health-check: if worker died between requests, recreate.
-            if proc.returncode is not None:
-                logger.warning("[stt] worker dead (rc=%s), restarting", proc.returncode)
+            rc = proc.returncode
+            logger.info("[stt] worker health rc=%s", rc)
+            if rc is not None:
+                logger.warning("[stt] worker dead (rc=%s), restarting", rc)
                 self._proc = None
                 try:
                     proc = await self._ensure_worker()
@@ -78,6 +85,7 @@ class WhisperTranscriber:
             assert proc.stdout is not None
 
             req_line = (json.dumps({"audio_len": len(audio_bytes)}) + "\n").encode()
+            logger.info("[stt] sending %d bytes to worker", len(audio_bytes))
             try:
                 proc.stdin.write(req_line)
                 proc.stdin.write(audio_bytes)
@@ -89,17 +97,40 @@ class WhisperTranscriber:
 
             try:
                 resp_line = await asyncio.wait_for(proc.stdout.readline(), timeout=self._timeout)
+                logger.info("[stt] worker response: %r", resp_line.decode()[:200])
                 data = json.loads(resp_line.decode())
                 if "error" in data:
                     logger.warning("[stt] worker returned error: %s", data["error"])
                     return ""
-                return data.get("text", "")
+                text = data.get("text", "")
+                logger.info("[stt] transcribed %d chars", len(text))
+                return text
             except (asyncio.TimeoutError, json.JSONDecodeError, UnicodeDecodeError) as exc:
                 logger.warning("[stt] worker response failed: %s", exc)
                 self._proc = None
                 return ""
 
+    async def _read_stderr(self) -> None:
+        assert self._proc is not None
+        assert self._proc.stderr is not None
+        assert self._stderr_file is not None
+        try:
+            while True:
+                line = await self._proc.stderr.readline()
+                if not line:
+                    break
+                self._stderr_file.write(line.decode())
+                self._stderr_file.flush()
+        except Exception:
+            pass
+
     async def stop(self) -> None:
+        if self._stderr_task is not None and not self._stderr_task.done():
+            self._stderr_task.cancel()
+            try:
+                await self._stderr_task
+            except asyncio.CancelledError:
+                pass
         if self._proc is not None and self._proc.returncode is None:
             try:
                 assert self._proc.stdin is not None
@@ -109,3 +140,7 @@ class WhisperTranscriber:
             except (asyncio.TimeoutError, BrokenPipeError):
                 self._proc.kill()
         self._proc = None
+        self._stderr_task = None
+        if self._stderr_file is not None:
+            self._stderr_file.close()
+            self._stderr_file = None

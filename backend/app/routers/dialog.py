@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import logging
 import time
 from dataclasses import asdict
@@ -29,6 +30,14 @@ from app.schemas import (
 
 router = APIRouter()
 logger = logging.getLogger("ai-tutor.dialog")
+
+
+def _perf(event: str, **fields) -> None:
+    if not settings.perf_log_enabled:
+        return
+    record = {"event": event, "t": time.monotonic(), **fields}
+    with open("/tmp/ai-tutor-perf.jsonl", "a") as f:
+        f.write(json.dumps(record, default=str) + "\n")
 
 
 @router.post("/dialog/start", response_model=StartSessionResponse)
@@ -84,6 +93,7 @@ async def dialog_voice(request: Request) -> DialogVoiceResponse:
         return JSONResponse(status_code=400, content={"detail": "session_id and audio are required"})
 
     audio_bytes = await audio_file.read()
+    _perf("voice_audio", session_id=session_id, audio_bytes=len(audio_bytes))
     if len(audio_bytes) > settings.max_audio_size:
         return JSONResponse(
             status_code=413,
@@ -98,6 +108,7 @@ async def dialog_voice(request: Request) -> DialogVoiceResponse:
 
     user_transcript = await whisper.transcribe(audio_bytes)
     t_stt = time.monotonic()
+    _perf("voice_stt", session_id=session_id, transcript=user_transcript, stt_ms=(t_stt - t_form) * 1000)
 
     if not user_transcript.strip():
         logger.info("[voice] session=%s stt=%.0fms EMPTY — no speech detected",
@@ -127,19 +138,17 @@ async def dialog_voice(request: Request) -> DialogVoiceResponse:
     t_tts = time.monotonic()
 
     total = (t_tts - t_start) * 1000
-    logger.info(
-        "[voice] session=%s form=%.0fms stt=%.0fms llm=%.0fms tts=%.0fms total=%.0fms "
-        "transcript=%r reply=%r audio=%dKB",
-        session_id[:8],
-        (t_form - t_start) * 1000,
-        (t_stt - t_form) * 1000,
-        (t_llm - t_stt) * 1000,
-        (t_tts - t_llm) * 1000,
-        total,
-        user_transcript[:50],
-        reply_text[:50],
-        len(audio_b64) // 1024 if audio_b64 else 0,
-    )
+    _perf("voice_done",
+          session_id=session_id,
+          form_ms=(t_form - t_start) * 1000,
+          stt_ms=(t_stt - t_form) * 1000,
+          llm_ms=(t_llm - t_stt) * 1000,
+          tts_ms=(t_tts - t_llm) * 1000,
+          total_ms=total,
+          transcript=user_transcript,
+          reply=reply_text,
+          audio_kb=len(audio_b64) // 1024 if audio_b64 else 0)
+    logger.info("[voice] session=%s total=%.0fms transcript=%r", session_id[:8], total, user_transcript[:50])
 
     return DialogVoiceResponse(
         session_id=session_id,

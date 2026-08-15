@@ -61,8 +61,20 @@ def main() -> None:
             samples_np, _ = sf.read(buf)
             samples_np = samples_np.astype(np.float32)
 
-            segments, _ = model.transcribe(samples_np, language="en", beam_size=5)
+            segments, _ = model.transcribe(
+                samples_np,
+                language="en",
+                beam_size=1,
+                best_of=5,
+                temperature=0.0,
+                condition_on_previous_text=False,
+                vad_filter=True,
+                vad_parameters={"min_silence_duration_ms": 500, "speech_pad_ms": 400},
+                hallucination_silence_threshold=2.0,
+            )
             text = "".join(segment.text for segment in segments).strip()
+            sys.stderr.write(f"[stt] ok len={len(text)} text={text[:80]!r}\n")
+            sys.stderr.flush()
             stdout.write((json.dumps({"text": text}) + "\n").encode())
             stdout.flush()
         except Exception as exc:

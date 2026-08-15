@@ -20,6 +20,13 @@ def _get_env_list(key: str, default: list[str] | None = None) -> list[str]:
     return [item.strip() for item in raw.split(",") if item.strip()]
 
 
+def _get_env_bool(key: str, default: bool = False) -> bool:
+    raw = os.getenv(key, "")
+    if not raw:
+        return default
+    return raw.lower() in ("1", "true", "yes", "on")
+
+
 @dataclass
 class Settings:
     environment: Literal["dev", "prod", "test"] = field(
@@ -45,9 +52,10 @@ class Settings:
     stt_timeout: float = field(default_factory=lambda: float(_get_env("STT_TIMEOUT", "60")))
     tts_timeout: float = field(default_factory=lambda: float(_get_env("TTS_TIMEOUT", "60")))
     tts_engine: str = field(default_factory=lambda: _get_env("TTS_ENGINE", "silero").lower())
-    say_voice: str = field(default_factory=lambda: _get_env("SAY_VOICE", "Alex"))
+    say_voice: str = field(default_factory=lambda: _get_env("SAY_VOICE", "Karen"))
     max_audio_size: int = field(default_factory=lambda: int(_get_env("MAX_AUDIO_SIZE", str(10 * 1024 * 1024))))
-    preload_workers: bool = field(default_factory=lambda: _get_env("PRELOAD_WORKERS", "true").lower() in ("1", "true", "yes"))
+    preload_workers: bool = field(default_factory=lambda: _get_env_bool("PRELOAD_WORKERS", True))
+    perf_log_enabled: bool = field(default_factory=lambda: _get_env_bool("PERF_LOG_ENABLED", False))
 
 
 settings = Settings()
